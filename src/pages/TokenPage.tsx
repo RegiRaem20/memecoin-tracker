@@ -7,6 +7,7 @@ import { AnimatedNumber, ChangePill } from "../ui/Animated";
 import PositionCard from "../ui/PositionCard";
 import TradeChart from "../ui/TradeChart";
 import PracticePanel from "./PracticePanel";
+import CheckPanel from "../ui/CheckPanel";
 
 export default function TokenPage() {
   const { mint = "" } = useParams();
@@ -24,13 +25,6 @@ export default function TokenPage() {
   const entry = pnl ? entryInfo(fills, mint) : null;
   const buys = m?.buys24h ?? null, sells = m?.sells24h ?? null;
   const buyShare = buys != null && sells != null && buys + sells > 0 ? (buys / (buys + sells)) * 100 : null;
-
-  const checks = [
-    { ok: t.protocol !== "otro", text: t.protocol !== "otro" ? `Lanzada en ${PROTOCOL_LABEL[t.protocol]}.` : "No se ha lanzado en Pump.fun ni en Bonk (R01 del vault: descartar)." },
-    sells != null && buys != null
-      ? { ok: sells > 0 || buys < 20, text: sells > 0 ? `${sells} ventas reales en 24 h: se puede vender.` : `${buys} compras y ninguna venta en 24 h: posible honeypot (R05).` }
-      : null,
-  ].filter(Boolean) as { ok: boolean; text: string }[];
 
   function toggle() {
     update((s) => ({ ...s, tokens: { ...s.tokens, [mint]: { ...t, active: !t.active } } }));
@@ -111,10 +105,7 @@ export default function TokenPage() {
         <Stat label="Edad del par" value={ago(t.pairCreatedAt)} />
       </section>
 
-      <ul className="checks">
-        {checks.map((c) => <li key={c.text} className={c.ok ? "ok" : "bad"}>{c.text}</li>)}
-        <li className="muted">Holders, authorities y bundles no están disponibles en esta versión sin registros.</li>
-      </ul>
+      <CheckPanel token={t} />
 
       <PracticePanel mint={mint} />
     </>

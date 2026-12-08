@@ -1,0 +1,87 @@
+import { useState } from "react";
+import { useApp } from "../core/AppContext";
+import { checkToken, VERDICT_TEXT, type CheckResult } from "../core/check";
+import { candlesCached } from "../core/gecko";
+import type { Token } from "../core/types";
+
+const ICON = { pasa: "✓", aviso: "!", falla: "✕", bonus: "+", sin_dato: "?" } as const;
+
+export function ScoreBadge({ r, onClick }: { r: CheckResult; onClick?: () => void }) {
+  return (
+    <span className={`score ${r.verdict}`} onClick={onClick} title={`${VERDICT_TEXT[r.verdict]} · ${r.measured} de ${r.total} puntos medidos`}>
+      {r.verdict === "descartar" ? "✕" : r.score}
+    </span>
+  );
+}
+
+/** Botón de chequeo y resultado detallado en la ficha. */
+export default function CheckPanel({ token }: { token: Token }) {
+  const { refresh, markets } = useApp();
+  const [r, setR] = useState<CheckResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+
+  async function run() {
+    setBusy(true);
+    setNote(null);
+    const fresh = await refresh().catch(() => null);
+    const m = fresh?.get(token.mint) ?? markets.get(token.mint);
+    let candles = null;
+    if (token.pairAddress) {
+      try {
+        candles = await candlesCached(token.pairAddress, "5m");
+      } catch (e) {
+        setNote(`No se pudieron leer las velas (${e instanceof Error ? e.message : e}); el resto del chequeo sí se hizo.`);
+      }
+    }
+    setR(checkToken(token, m, candles));
+    setBusy(false);
+  }
+
+  const groups = r ? (["falla", "aviso", "bonus", "pasa", "sin_dato"] as const).map((s) => [s, r.items.filter((i) => i.status === s)] as const) : [];
+  const LABEL = { falla: "Fallan", aviso: "Avisos", bonus: "A favor", pasa: "Pasan", sin_dato: "No medibles sin registro" };
+
+  return (
+    <section className="checkpanel">
+      <div className="checkpanel-head">
+        <div>
+          <h2>Fiabilidad</h2>
+          <p className="muted small">Comprueba la moneda con las reglas del vault que se pueden medir con DexScreener y las velas. No sustituye tu análisis.</p>
+        </div>
+        <button onClick={run} disabled={busy}>{busy ? "Checkeando…" : r ? "Volver a checkear" : "Checkear fiabilidad"}</button>
+      </div>
+      {r && (
+        <>
+          <div className={`verdictbox ${r.verdict}`}>
+            <div className="ring" style={{ ["--p" as string]: `${r.score}` }}><span>{r.score}</span></div>
+            <div>
+              <div className="verdict-title">{VERDICT_TEXT[r.verdict]}</div>
+              <div className="muted small">
+                {r.measured} de {r.total} comprobaciones medidas. Sin registro faltan authorities, holders, bundles y dev: por eso la nota máxima es 80 y no garantiza nada.
+              </div>
+            </div>
+          </div>
+          {note && <p className="muted small">{note}</p>}
+          <div className="checklist">
+            {groups.filter(([, list]) => list.length).map(([s, list]) => (
+              <div key={s}>
+                <div className="checkgroup">{LABEL[s]}</div>
+                {list.map((i) => (
+                  <div key={i.rule + i.title} className={`checkitem ${i.status}`}>
+                    <span className="ci-icon">{ICON[i.status]}</span>
+                    <div>
+                      <b>{i.title}</b> <span className="muted small">{i.rule !== "—" ? i.rule : ""}{i.veto && i.status === "falla" ? " · veto" : ""}</span>
+                      <div className="small">{i.detail}</div>
+                    </div>
+                    {(i.status === "falla" || i.status === "aviso") && i.points > 0 && !i.veto && <span className="ci-pts down">−{i.points}</span>}
+                    {i.status === "bonus" && <span className="ci-pts up">+{i.points}</span>}
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

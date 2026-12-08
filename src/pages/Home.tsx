@@ -1,10 +1,15 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { AnimatedNumber, ChangePill } from "../ui/Animated";
 import { useApp } from "../core/AppContext";
-import { pointAt } from "../core/history";
+import { lastKnown, pointAt } from "../core/history";
+import { checkToken } from "../core/check";
+import { ScoreBadge } from "../ui/CheckPanel";
 import { exportState, importState, storageUsedKb } from "../core/storage";
-import { ago, PHASE_LABEL, PROTOCOL_LABEL, shortAddr, signedPct, usd } from "../lib/format";
+import { ago, PROTOCOL_LABEL, shortAddr, signedPct, usd } from "../lib/format";
+
+type SortKey = "nombre" | "mc" | "liq" | "vol" | "m5" | "h1" | "h24" | "visita" | "edad" | "fiab" | "anadida";
+const SORT_KEY = "memecoin-tracker-orden";
 
 export default function Home() {
   const { state, markets, addToken, update, previousVisit, catchUp } = useApp();
@@ -12,6 +17,12 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>(() => {
+    try { return JSON.parse(localStorage.getItem(SORT_KEY) ?? "") ; } catch { return { key: "anadida", dir: -1 }; }
+  });
+  const [filter, setFilter] = useState<"todas" | "activas" | "curva" | "migrada">("todas");
+  useEffect(() => { localStorage.setItem(SORT_KEY, JSON.stringify(sort)); }, [sort]);
+  const by = (key: SortKey) => setSort((s) => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : key === "nombre" || key === "edad" ? 1 : -1 }));
   const navigate = useNavigate();
 
   async function add(e: React.FormEvent) {
@@ -45,7 +56,34 @@ export default function Home() {
     }
   }
 
-  const tokens = Object.values(state.tokens).sort((a, b) => Number(b.active) - Number(a.active) || b.addedAt.localeCompare(a.addedAt));
+  const rows = Object.values(state.tokens)
+    .filter((t) => filter === "todas" || (filter === "activas" ? t.active : t.phase === filter))
+    .map((t) => {
+      const m = markets.get(t.mint);
+      const h = state.history[t.mint] ?? [];
+      const then = previousVisit ? pointAt(h, previousVisit) : null;
+      const mcNow = m?.marketCapUsd ?? lastKnown(h, 3);
+      const change = then?.[3] && mcNow ? ((mcNow - then[3]) / then[3]) * 100 : null;
+      const check = m ? checkToken(t, m, null) : null;
+      const v: Record<SortKey, number | string | null> = {
+        nombre: (t.symbol ?? t.mint).toLowerCase(), mc: mcNow, liq: m?.liquidityUsd ?? lastKnown(h, 4), vol: m?.volume24hUsd ?? lastKnown(h, 5),
+        m5: m?.change?.m5 ?? null, h1: m?.change?.h1 ?? null, h24: m?.change?.h24 ?? null, visita: change,
+        edad: t.pairCreatedAt ? Date.now() - t.pairCreatedAt : null, fiab: check?.score ?? null, anadida: t.addedAt,
+      };
+      return { t, m, mcNow, change, check, v };
+    })
+    .sort((a, b) => {
+      const x = a.v[sort.key], y = b.v[sort.key];
+      if (x == null && y == null) return 0;
+      if (x == null) return 1; // sin dato siempre al final
+      if (y == null) return -1;
+      return (x < y ? -1 : x > y ? 1 : 0) * sort.dir;
+    });
+  const Th = ({ k, children, title }: { k: SortKey; children: React.ReactNode; title?: string }) => (
+    <th className={`sortable ${sort.key === k ? "on" : ""}`} onClick={() => by(k)} title={title ?? "Ordenar"}>
+      {children}{sort.key === k ? (sort.dir === 1 ? " ▲" : " ▼") : ""}
+    </th>
+  );
 
   return (
     <>
@@ -63,36 +101,60 @@ export default function Home() {
         </div>
       )}
 
-      <h2>Monedas</h2>
-      {tokens.length === 0 ? (
-        <p className="muted">Aún no sigues ninguna. Pega un contrato arriba.</p>
+      <div className="list-head">
+        <h2>Monedas</h2>
+        <div className="seg">
+          {(["todas", "activas", "curva", "migrada"] as const).map((f) => (
+            <button key={f} className={filter === f ? "on" : ""} onClick={() => setFilter(f)}>{{ todas: "Todas", activas: "En seguimiento", curva: "En curva", migrada: "Migradas" }[f]}</button>
+          ))}
+        </div>
+        <label className="sortsel">Ordenar por
+          <select value={`${sort.key}:${sort.dir}`} onChange={(e) => { const [key, dir] = e.target.value.split(":"); setSort({ key: key as SortKey, dir: Number(dir) as 1 | -1 }); }}>
+            <option value="anadida:-1">Añadida (recientes)</option>
+            <option value="edad:1">Par más nuevo</option>
+            <option value="edad:-1">Par más antiguo</option>
+            <option value="mc:-1">Market cap (mayor)</option>
+            <option value="mc:1">Market cap (menor)</option>
+            <option value="liq:-1">Liquidez</option>
+            <option value="vol:-1">Volumen 24 h</option>
+            <option value="m5:-1">Subida 5 min</option>
+            <option value="h1:-1">Subida 1 h</option>
+            <option value="h24:-1">Subida 24 h</option>
+            <option value="visita:-1">Cambio desde tu visita</option>
+            <option value="fiab:-1">Fiabilidad (mejor)</option>
+            <option value="nombre:1">Nombre</option>
+          </select>
+        </label>
+      </div>
+      {rows.length === 0 ? (
+        <p className="muted">{Object.keys(state.tokens).length ? "Ninguna moneda con este filtro." : "Aún no sigues ninguna. Pega un contrato arriba."}</p>
       ) : (
-        <table>
+        <table className="coins">
           <thead>
-            <tr><th>Moneda</th><th>MC</th><th>5m</th><th>1h</th><th>24h</th><th>Desde tu última visita</th><th>Fase</th></tr>
+            <tr>
+              <Th k="nombre">Moneda</Th><Th k="mc">MC</Th><Th k="liq">Liquidez</Th><Th k="vol">Vol. 24 h</Th>
+              <Th k="m5">5m</Th><Th k="h1">1h</Th><Th k="h24">24h</Th><Th k="visita">Desde tu visita</Th>
+              <Th k="edad" title="Edad del par">Edad</Th><Th k="fiab" title="Nota del chequeo rápido (sin velas). Entra en la moneda para el chequeo completo.">Fiabilidad</Th>
+            </tr>
           </thead>
           <tbody>
-            {tokens.map((t) => {
-              const m = markets.get(t.mint);
-              const h = state.history[t.mint] ?? [];
-              const then = previousVisit ? pointAt(h, previousVisit) : null;
-              const mcNow = m?.marketCapUsd ?? h.at(-1)?.[3] ?? null;
-              const change = then?.[3] && mcNow ? ((mcNow - then[3]) / then[3]) * 100 : null;
-              return (
-                <tr key={t.mint} className={t.active ? "" : "muted"}>
-                  <td>
-                    <Link to={`/token/${t.mint}`} className="coin"><span className="avatar sm">{(t.symbol ?? "?").slice(0, 2).toUpperCase()}</span><b>{t.symbol ?? shortAddr(t.mint)}</b></Link>{" "}
-                    <span className="muted small">{t.name}{t.active ? "" : " · parado"}</span>
-                  </td>
-                  <td><AnimatedNumber value={mcNow} format={usd} /></td>
-                  <td><ChangePill label="" value={m?.change?.m5} /></td>
-                  <td><ChangePill label="" value={m?.change?.h1} /></td>
-                  <td><ChangePill label="" value={m?.change?.h24} /></td>
-                  <td className={change == null ? "" : change >= 0 ? "up" : "down"}><b>{signedPct(change)}</b></td>
-                  <td className="small muted">{PROTOCOL_LABEL[t.protocol]} · {t.phase === "migrada" ? "Migrated" : t.phase === "curva" ? "Curva" : "—"}</td>
-                </tr>
-              );
-            })}
+            {rows.map(({ t, m, mcNow, change, check, v }) => (
+              <tr key={t.mint} className={t.active ? "" : "muted"} onClick={() => navigate(`/token/${t.mint}`)} style={{ cursor: "pointer" }}>
+                <td>
+                  <Link to={`/token/${t.mint}`} className="coin"><span className="avatar sm">{(t.symbol ?? "?").slice(0, 2).toUpperCase()}</span><b>{t.symbol ?? shortAddr(t.mint)}</b></Link>
+                  <div className="muted small">{t.name} · {PROTOCOL_LABEL[t.protocol]} · {t.phase === "migrada" ? "Migrated" : t.phase === "curva" ? "Curva" : "—"}{t.active ? "" : " · parado"}</div>
+                </td>
+                <td><AnimatedNumber value={mcNow} format={usd} /></td>
+                <td>{usd(v.liq as number | null)}</td>
+                <td>{usd(v.vol as number | null)}</td>
+                <td><ChangePill label="" value={m?.change?.m5} /></td>
+                <td><ChangePill label="" value={m?.change?.h1} /></td>
+                <td><ChangePill label="" value={m?.change?.h24} /></td>
+                <td className={change == null ? "" : change >= 0 ? "up" : "down"}><b>{signedPct(change)}</b></td>
+                <td>{ago(t.pairCreatedAt).replace("hace ", "")}</td>
+                <td>{check ? <ScoreBadge r={check} /> : "—"}</td>
+              </tr>
+            ))}
           </tbody>
         </table>
       )}

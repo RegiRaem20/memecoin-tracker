@@ -64,3 +64,15 @@ export function applyLive(candles: Candle[], at: number, priceSol: number, stepM
   const open = last?.close ?? priceSol;
   return [...candles, { at: start, open, high: Math.max(open, priceSol), low: Math.min(open, priceSol), close: priceSol }];
 }
+
+// Caché compartida de velas por par y temporalidad (el límite gratis de GeckoTerminal es ~5 llamadas/min).
+const candleCache = new Map<string, { at: number; candles: Candle[] }>();
+export async function candlesCached(pool: string, tf: ChartTf, maxAgeMs = 90_000): Promise<Candle[]> {
+  const key = `${pool}:${tf}`;
+  const hit = candleCache.get(key);
+  if (hit && Date.now() - hit.at < maxAgeMs) return hit.candles;
+  const c = await fetchRecentCandles(pool, tf);
+  candleCache.set(key, { at: Date.now(), candles: c });
+  return c;
+}
+export const peekCandles = (pool: string, tf: ChartTf) => candleCache.get(`${pool}:${tf}`)?.candles ?? null;

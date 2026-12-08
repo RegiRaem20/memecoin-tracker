@@ -4,7 +4,7 @@ import {
   type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
 } from "lightweight-charts";
 import type { MarketData } from "../../supabase/functions/_shared/types.ts";
-import { applyLive, fetchRecentCandles, TF_MS, type Candle, type ChartTf } from "../core/gecko";
+import { applyLive, candlesCached, peekCandles, TF_MS, type Candle, type ChartTf } from "../core/gecko";
 import type { FillRec, Order, Point } from "../core/types";
 import { price, sol, usd } from "../lib/format";
 
@@ -23,9 +23,6 @@ interface Props {
   usdPerSol: number | null;
 }
 
-// Caché de velas por par y temporalidad, para no gastar el límite gratis de GeckoTerminal al navegar.
-const cache = new Map<string, { at: number; candles: Candle[] }>();
-const CACHE_MS = 90_000;
 
 const C = { up: "#22c55e", down: "#ef4444", accent: "#7c5cff", text: "#9aa3b5", grid: "rgba(255,255,255,0.05)", buy: "#22c55e", sell: "#ef4444", order: "#f5b942", entry: "#38bdf8" };
 
@@ -58,17 +55,10 @@ export default function TradeChart(p: Props) {
   useEffect(() => {
     if (mode !== "velas" || !p.pool) return;
     let alive = true;
-    const key = `${p.pool}:${tf}`;
     const load = async (force: boolean) => {
-      const hit = cache.get(key);
-      if (!force && hit && Date.now() - hit.at < CACHE_MS) {
-        setCandles(hit.candles);
-        return;
-      }
       setLoading(true);
       try {
-        const c = await fetchRecentCandles(p.pool!, tf);
-        cache.set(key, { at: Date.now(), candles: c });
+        const c = await candlesCached(p.pool!, tf, force ? 0 : 90_000);
         if (alive) { setCandles(c); setError(null); }
       } catch (e) {
         if (alive) setError(e instanceof Error ? e.message : String(e));
@@ -76,7 +66,7 @@ export default function TradeChart(p: Props) {
         if (alive) setLoading(false);
       }
     };
-    setCandles(cache.get(key)?.candles ?? null);
+    setCandles(peekCandles(p.pool, tf));
     fitted.current = false;
     load(false);
     const timer = setInterval(() => document.visibilityState === "visible" && load(true), 120_000);
