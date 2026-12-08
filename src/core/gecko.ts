@@ -7,6 +7,7 @@ export interface Candle {
   high: number;
   low: number;
   close: number;
+  volume?: number; // volumen de la vela en USD
 }
 
 /** Elige el tamaño de vela para cubrir el hueco con una sola llamada (máximo 1000 velas). */
@@ -22,7 +23,7 @@ export function timeframeFor(gapMs: number): { timeframe: "minute" | "hour"; agg
 export function parseOhlcv(body: any): Candle[] {
   const list: number[][] = body?.data?.attributes?.ohlcv_list ?? [];
   return list
-    .map(([t, o, h, l, c]) => ({ at: t * 1000, open: +o, high: +h, low: +l, close: +c }))
+    .map(([t, o, h, l, c, v]) => ({ at: t * 1000, open: +o, high: +h, low: +l, close: +c, volume: Number.isFinite(+v) ? +v : 0 }))
     .filter((c) => [c.open, c.high, c.low, c.close].every((x) => Number.isFinite(x) && x > 0))
     .sort((a, b) => a.at - b.at);
 }
@@ -36,4 +37,30 @@ export async function fetchCandlesSol(pool: string, since: number, now: number):
   const res = await fetch(url, { headers: { accept: "application/json" } });
   if (!res.ok) throw new Error(`GeckoTerminal respondió ${res.status}`);
   return { candles: parseOhlcv(await res.json()).filter((c) => c.at + stepMs > since), stepMs };
+}
+
+export type ChartTf = "1m" | "5m" | "15m" | "1h";
+export const TF_MS: Record<ChartTf, number> = { "1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000 };
+
+/** Últimas velas (precio en SOL) para el gráfico de la ficha. */
+export async function fetchRecentCandles(pool: string, tf: ChartTf, limit = 300): Promise<Candle[]> {
+  const [timeframe, aggregate] = tf === "1h" ? ["hour", 1] : ["minute", parseInt(tf)];
+  const url = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${pool}/ohlcv/${timeframe}` +
+    `?aggregate=${aggregate}&limit=${limit}&currency=token&token=base`;
+  const res = await fetch(url, { headers: { accept: "application/json" } });
+  if (res.status === 429) throw new Error("GeckoTerminal pide esperar un minuto (límite gratis).");
+  if (!res.ok) throw new Error(`GeckoTerminal respondió ${res.status}`);
+  return parseOhlcv(await res.json());
+}
+
+/** Actualiza la última vela con un precio en vivo (o abre una nueva). */
+export function applyLive(candles: Candle[], at: number, priceSol: number, stepMs: number): Candle[] {
+  const start = Math.floor(at / stepMs) * stepMs;
+  const last = candles[candles.length - 1];
+  if (last && last.at === start) {
+    return [...candles.slice(0, -1), { ...last, high: Math.max(last.high, priceSol), low: Math.min(last.low, priceSol), close: priceSol }];
+  }
+  if (last && last.at > start) return candles;
+  const open = last?.close ?? priceSol;
+  return [...candles, { at: start, open, high: Math.max(open, priceSol), low: Math.min(open, priceSol), close: priceSol }];
 }

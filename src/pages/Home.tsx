@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { AnimatedNumber, ChangePill } from "../ui/Animated";
 import { useApp } from "../core/AppContext";
 import { pointAt } from "../core/history";
 import { exportState, importState, storageUsedKb } from "../core/storage";
@@ -68,7 +69,7 @@ export default function Home() {
       ) : (
         <table>
           <thead>
-            <tr><th>Moneda</th><th>Protocolo</th><th>Fase</th><th>MC</th><th>Desde tu última visita</th><th>Seguimiento</th></tr>
+            <tr><th>Moneda</th><th>MC</th><th>5m</th><th>1h</th><th>24h</th><th>Desde tu última visita</th><th>Fase</th></tr>
           </thead>
           <tbody>
             {tokens.map((t) => {
@@ -79,12 +80,16 @@ export default function Home() {
               const change = then?.[3] && mcNow ? ((mcNow - then[3]) / then[3]) * 100 : null;
               return (
                 <tr key={t.mint} className={t.active ? "" : "muted"}>
-                  <td><Link to={`/token/${t.mint}`}>{t.symbol ?? shortAddr(t.mint)}</Link> <span className="muted">{t.name}</span></td>
-                  <td>{PROTOCOL_LABEL[t.protocol]}</td>
-                  <td>{PHASE_LABEL[t.phase]}</td>
-                  <td>{usd(mcNow)}</td>
-                  <td className={change == null ? "" : change >= 0 ? "up" : "down"}>{signedPct(change)}</td>
-                  <td>{t.active ? "Activo" : "Parado"}</td>
+                  <td>
+                    <Link to={`/token/${t.mint}`} className="coin"><span className="avatar sm">{(t.symbol ?? "?").slice(0, 2).toUpperCase()}</span><b>{t.symbol ?? shortAddr(t.mint)}</b></Link>{" "}
+                    <span className="muted small">{t.name}{t.active ? "" : " · parado"}</span>
+                  </td>
+                  <td><AnimatedNumber value={mcNow} format={usd} /></td>
+                  <td><ChangePill label="" value={m?.change?.m5} /></td>
+                  <td><ChangePill label="" value={m?.change?.h1} /></td>
+                  <td><ChangePill label="" value={m?.change?.h24} /></td>
+                  <td className={change == null ? "" : change >= 0 ? "up" : "down"}><b>{signedPct(change)}</b></td>
+                  <td className="small muted">{PROTOCOL_LABEL[t.protocol]} · {t.phase === "migrada" ? "Migrated" : t.phase === "curva" ? "Curva" : "—"}</td>
                 </tr>
               );
             })}

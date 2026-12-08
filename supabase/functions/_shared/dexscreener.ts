@@ -24,6 +24,7 @@ export function parsePairs(pairs: Pair[]): MarketData | null {
     volume24hUsd: num(p?.volume?.h24),
     buys24h: num(p?.txns?.h24?.buys),
     sells24h: num(p?.txns?.h24?.sells),
+    change: { m5: num(p?.priceChange?.m5), h1: num(p?.priceChange?.h1), h6: num(p?.priceChange?.h6), h24: num(p?.priceChange?.h24) },
     pairCreatedAt: num(p.pairCreatedAt),
     name: p?.baseToken?.name ?? null,
     symbol: p?.baseToken?.symbol ?? null,

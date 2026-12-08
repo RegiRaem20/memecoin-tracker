@@ -51,3 +51,12 @@ export function pointAt(points: Point[], at: number): Point | null {
   }
   return best;
 }
+
+/** Último valor conocido de una columna (los puntos recuperados no traen liquidez ni volumen). */
+export function lastKnown(points: Point[], col: 1 | 2 | 3 | 4 | 5): number | null {
+  for (let i = points.length - 1; i >= 0; i--) {
+    const v = points[i][col];
+    if (v != null) return v;
+  }
+  return null;
+}

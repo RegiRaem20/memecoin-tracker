@@ -9,7 +9,7 @@ import { addLivePoint, mergeRecovered, pointFromMarket } from "./history";
 import { loadState, saveState } from "./storage";
 import type { AppState, Point, Token } from "./types";
 
-const REFRESH_MS = 60_000;
+const REFRESH_MS = 15_000; // DexScreener permite ~300 llamadas/min; una cada 15 s es de sobra
 const CATCH_UP_AFTER_MS = 3 * 60_000;
 const GECKO_SPACING_MS = 13_000; // GeckoTerminal sin clave: ~5 llamadas por minuto
 
@@ -112,6 +112,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!mints.length) return;
     setCatchUp({ running: true, done: 0, total: mints.length, filled: 0, since, errors: [] });
     const current = await fetchMarkets(mints).catch(() => new Map<string, MarketData>());
+    // Mostrar ya los datos actuales (liquidez, volumen...) mientras se recupera el hueco.
+    if (current.size) {
+      setMarkets((prev) => new Map([...prev, ...current]));
+      setLastRefresh(Date.now());
+    }
     const recoveredFills = () => stateRef.current.paper.fills.filter((f) => f.recovered && new Date(f.at).getTime() >= since - 60_000).length;
     const errors: string[] = [];
     for (let i = 0; i < mints.length; i++) {
