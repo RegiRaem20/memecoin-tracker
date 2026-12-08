@@ -1,30 +1,27 @@
 # memecoin-tracker
 
-App web privada para seguir memecoins de Solana (Pump.fun y Bonk) con las reglas del vault de Mike.
-Solo analiza: no compra ni vende y nunca pide claves de wallet.
+Web para seguir memecoins de Solana y practicar trading con dinero ficticio. Solo simula: no compra ni vende de verdad y nunca pide claves de wallet.
 
-- **Web:** React + Vite, alojada en Vercel (plan Hobby).
-- **Base de datos y login:** Supabase (plan Free), con acceso restringido al dueño (`app_owner`).
-- **Análisis:** función de Supabase `analyze-token` (Deno) con datos de Helius (on-chain) y DexScreener (mercado).
+## Cómo funciona (versión sin registros)
 
-Puesta en marcha paso a paso: [docs/SETUP.md](docs/SETUP.md).
+- **Sin cuentas ni claves.** Los datos de mercado vienen de [DexScreener](https://dexscreener.com) y las velas históricas de [GeckoTerminal](https://www.geckoterminal.com), ambos gratis y sin registro.
+- **Todo se guarda en tu navegador** (monedas, historial y práctica). Desde la página de inicio puedes descargar una copia y restaurarla, también en otro dispositivo.
+- **Seguimiento:** con la app abierta, cada minuto actualiza el precio de las monedas seguidas y revisa las órdenes de práctica. Guarda un punto del historial cada 5 minutos.
+- **Al volver a abrirla:** descarga las velas del tiempo en que estuvo cerrada, completa el gráfico (tramo discontinuo) y ejecuta las órdenes límite o stop que se cruzaron. Lo que no puede recuperar: holders, bundles y datos que no estén en las velas.
+- **Práctica:** saldo ficticio en SOL; compras y ventas a mercado al precio del momento, órdenes límite y stop-loss por market cap. Simula un 1% de comisión, 0,0004 SOL de priority fee y bribe, e impacto en precio según la liquidez. Métricas: acierto, múltiplos, drawdown y tamaño medio.
 
-## Fase 1 (esta versión)
+Se publica sola en GitHub Pages con cada cambio en `main` (`.github/workflows/pages.yml`).
 
-Pegar un contrato → ficha con mercado, holders reales (sin pools ni bonding curve), top 10, authorities, protocolo, fase y los vetos R01–R05 y R26.
-Cada análisis guarda una foto y suma los créditos de Helius gastados.
+## Modo completo (opcional)
 
-## Fase 2
-
-- **Seguimiento automático** (`track-tokens`, cron cada minuto): fotos completas cada 5 min las primeras 6 h, cada 30 min hasta las 24 h y cada hora hasta los 7 días; se espacian solas si el gasto de créditos va por encima del cupo. Las monedas muertas o con 7 días se dejan de seguir salvo que haya práctica abierta.
-- **Modo práctica** (`paper-trade`): saldo ficticio en SOL, compras y ventas a mercado con precio del momento, órdenes límite y stop-loss por market cap, comisiones e impacto en precio simulados, y métricas (acierto, múltiplos, drawdown, tamaño, resultado por veredicto).
+`supabase/` contiene una versión con seguimiento 24 h en la nube, holders y vetos (Helius + Supabase). Está aparcada porque necesita registrarse en varios servicios: ver [docs/MODO-COMPLETO.md](docs/MODO-COMPLETO.md).
 
 ## Desarrollo
 
 ```bash
 npm install
-npm test        # reglas y lectura de datos
-npm run build
+npm test        # simulación, órdenes, historial, velas
+npm run dev
 ```
 
-La lógica de análisis vive en `supabase/functions/_shared/` sin dependencias externas, para poder probarla en Node y ejecutarla en Deno.
+La lógica compartida (simulación de órdenes, lectura de DexScreener) vive en `supabase/functions/_shared/` sin dependencias externas; la de la versión de navegador en `src/core/`.

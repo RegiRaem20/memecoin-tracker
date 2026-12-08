@@ -1,11 +1,8 @@
 name: Desplegar Supabase
 
-# Aplica los cambios de base de datos y publica la función de análisis
-# cada vez que cambia algo en supabase/ en la rama main. También se puede lanzar a mano.
+# Modo completo (opcional, no activo): aplica la base de datos y publica las funciones en Supabase.
+# Solo se lanza a mano, después de seguir docs/MODO-COMPLETO.md.
 on:
-  push:
-    branches: [main]
-    paths: ["supabase/**"]
   workflow_dispatch:
 
 jobs:

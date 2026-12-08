@@ -1,4 +1,6 @@
-# Puesta en marcha (fase 0)
+# Modo completo (opcional, para más adelante)
+
+> La versión actual funciona sin registros (ver README). Esta guía solo hace falta si algún día quieres seguimiento 24 h con el ordenador apagado y análisis de holders y vetos. Además de seguirla, habría que volver a conectar la web a Supabase.
 
 Unos 20–30 minutos, una sola vez. Todo es gratis y ningún servicio pide tarjeta.
 Guarda las claves que vayas copiando en un sitio privado (un gestor de contraseñas o una nota privada). **No las pegues en ningún chat.**

@@ -47,3 +47,17 @@ h2 { margin-top: 32px; font-size: 18px; }
 .nav { display: flex; gap: 16px; align-items: center; }
 .wrap { flex-wrap: wrap; align-items: flex-end; }
 select { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; color: var(--text); padding: 10px 12px; font-size: 15px; }
+.up { color: var(--ok); }
+.down { color: var(--bad); }
+.footer { margin-top: 48px; }
+.checks { padding-left: 18px; font-size: 14px; }
+.checks li.ok::marker { content: "✓  "; color: var(--ok); }
+.checks li.bad::marker { content: "✕  "; color: var(--bad); }
+.checks li.bad { color: var(--bad); }
+.chart { width: 100%; height: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.chart .grid-line { stroke: var(--line); stroke-width: 1; }
+.chart .axis { fill: var(--muted); font-size: 11px; }
+.chart .line { fill: none; stroke: var(--accent); stroke-width: 2; }
+.chart .line.recovered { stroke-dasharray: 5 4; opacity: .8; }
+.chart .mark-buy { fill: var(--ok); stroke: var(--bg); stroke-width: 2; }
+.chart .mark-sell { fill: var(--bad); stroke: var(--bg); stroke-width: 2; }

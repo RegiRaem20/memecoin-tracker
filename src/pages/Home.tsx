@@ -1,53 +1,24 @@
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { analyze } from "../lib/analyze";
-import { ago, PHASE_LABEL, PROTOCOL_LABEL, shortAddr, VERDICT_LABEL } from "../lib/format";
-import { supabase } from "../lib/supabase";
-import { MONTHLY_CREDITS } from "../../supabase/functions/_shared/schedule.ts";
-
-interface TokenRow {
-  mint: string;
-  name: string | null;
-  symbol: string | null;
-  protocol: string | null;
-  phase: string | null;
-  last_verdict: string | null;
-  last_snapshot_at: string | null;
-  tracking: string | null;
-}
-
+import { useApp } from "../core/AppContext";
+import { pointAt } from "../core/history";
+import { exportState, importState, storageUsedKb } from "../core/storage";
+import { ago, PHASE_LABEL, PROTOCOL_LABEL, shortAddr, signedPct, usd } from "../lib/format";
 
 export default function Home() {
-  const [tokens, setTokens] = useState<TokenRow[]>([]);
-  const [credits, setCredits] = useState(0);
+  const { state, markets, addToken, update, previousVisit, catchUp } = useApp();
   const [mint, setMint] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
-
-  async function load() {
-    const { data } = await supabase
-      .from("tokens")
-      .select("mint,name,symbol,protocol,phase,last_verdict,last_snapshot_at,tracking")
-      .eq("archived", false)
-      .order("last_snapshot_at", { ascending: false });
-    setTokens(data ?? []);
-    const monthStart = new Date();
-    monthStart.setUTCDate(1);
-    const { data: c } = await supabase.from("credit_usage").select("credits").gte("day", monthStart.toISOString().slice(0, 10));
-    setCredits((c ?? []).reduce((s, r) => s + r.credits, 0));
-  }
-
-  useEffect(() => {
-    load();
-  }, []);
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      await analyze(mint.trim());
+      await addToken(mint);
       navigate(`/token/${mint.trim()}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -56,40 +27,81 @@ export default function Home() {
     }
   }
 
+  function download() {
+    const blob = new Blob([exportState(state)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `memecoin-tracker-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+  }
+
+  async function restore(file: File) {
+    try {
+      const s = importState(await file.text());
+      if (confirm("Esto sustituye todo lo guardado en este navegador por la copia. ¿Seguir?")) update(() => s);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  const tokens = Object.values(state.tokens).sort((a, b) => Number(b.active) - Number(a.active) || b.addedAt.localeCompare(a.addedAt));
+
   return (
     <>
       <form onSubmit={add} className="card row">
         <input placeholder="Pega el contrato de la memecoin" value={mint} onChange={(e) => setMint(e.target.value)} required />
-        <button disabled={busy}>{busy ? "Analizando…" : "Analizar"}</button>
+        <button disabled={busy}>{busy ? "Buscando…" : "Seguir"}</button>
       </form>
       {error && <p className="error">{error}</p>}
 
-      <h2>Monedas seguidas</h2>
+      {catchUp.since && !catchUp.running && (
+        <div className="card small" style={{ marginTop: 16 }}>
+          <strong>Mientras estaba cerrada ({ago(catchUp.since)} hasta ahora):</strong> recuperado el precio de {catchUp.done - catchUp.errors.length} de{" "}
+          {catchUp.total} monedas y {catchUp.filled === 1 ? "se ejecutó 1 orden" : `se ejecutaron ${catchUp.filled} órdenes`} de práctica.
+          {catchUp.errors.length > 0 && <span className="error"> Sin datos: {catchUp.errors.join(" · ")}</span>}
+        </div>
+      )}
+
+      <h2>Monedas</h2>
       {tokens.length === 0 ? (
-        <p className="muted">Aún no hay ninguna. Pega un contrato arriba.</p>
+        <p className="muted">Aún no sigues ninguna. Pega un contrato arriba.</p>
       ) : (
         <table>
           <thead>
-            <tr><th>Moneda</th><th>Protocolo</th><th>Fase</th><th>Veredicto</th><th>Última foto</th><th>Seguimiento</th></tr>
+            <tr><th>Moneda</th><th>Protocolo</th><th>Fase</th><th>MC</th><th>Desde tu última visita</th><th>Seguimiento</th></tr>
           </thead>
           <tbody>
-            {tokens.map((t) => (
-              <tr key={t.mint}>
-                <td><Link to={`/token/${t.mint}`}>{t.symbol ?? shortAddr(t.mint)}</Link> <span className="muted">{t.name}</span></td>
-                <td>{PROTOCOL_LABEL[t.protocol ?? ""] ?? "—"}</td>
-                <td>{PHASE_LABEL[t.phase ?? ""] ?? "—"}</td>
-                <td><span className={`badge ${t.last_verdict}`}>{VERDICT_LABEL[t.last_verdict ?? ""] ?? "—"}</span></td>
-                <td>{ago(t.last_snapshot_at)}</td>
-                <td>{t.tracking === "activo" ? "Activo" : t.tracking === "muerta" ? "Parado (muerta)" : "Terminado"}</td>
-              </tr>
-            ))}
+            {tokens.map((t) => {
+              const m = markets.get(t.mint);
+              const h = state.history[t.mint] ?? [];
+              const then = previousVisit ? pointAt(h, previousVisit) : null;
+              const mcNow = m?.marketCapUsd ?? h.at(-1)?.[3] ?? null;
+              const change = then?.[3] && mcNow ? ((mcNow - then[3]) / then[3]) * 100 : null;
+              return (
+                <tr key={t.mint} className={t.active ? "" : "muted"}>
+                  <td><Link to={`/token/${t.mint}`}>{t.symbol ?? shortAddr(t.mint)}</Link> <span className="muted">{t.name}</span></td>
+                  <td>{PROTOCOL_LABEL[t.protocol]}</td>
+                  <td>{PHASE_LABEL[t.phase]}</td>
+                  <td>{usd(mcNow)}</td>
+                  <td className={change == null ? "" : change >= 0 ? "up" : "down"}>{signedPct(change)}</td>
+                  <td>{t.active ? "Activo" : "Parado"}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}
 
+      <h2>Copia de seguridad</h2>
       <p className="muted small">
-        Créditos de Helius este mes: {credits.toLocaleString("es-ES")} de {MONTHLY_CREDITS.toLocaleString("es-ES")}.
+        Tus monedas, el historial y la práctica se guardan solo en este navegador ({storageUsedKb()} KB). Si borras los datos del navegador se pierden:
+        descarga una copia de vez en cuando. La copia también sirve para pasar tus datos a otro dispositivo.
       </p>
+      <div className="row">
+        <button className="secondary" onClick={download}>Descargar copia</button>
+        <button className="secondary" onClick={() => fileRef.current?.click()}>Restaurar copia</button>
+        <input ref={fileRef} type="file" accept="application/json" hidden onChange={(e) => e.target.files?.[0] && restore(e.target.files[0])} />
+      </div>
     </>
   );
 }

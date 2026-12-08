@@ -40,3 +40,9 @@ export const TRACKING_LABEL: Record<string, string> = {
   terminado: "Seguimiento terminado (7 días). Pega el contrato de nuevo para volver a seguirla.",
   muerta: "Seguimiento parado: casi sin liquidez ni volumen. Pega el contrato de nuevo para volver a seguirla.",
 };
+
+export const sol = (n: number | null | undefined, digits = 3) =>
+  n == null || !Number.isFinite(n) ? "—" : `${n.toLocaleString("es-ES", { minimumFractionDigits: digits, maximumFractionDigits: digits })} SOL`;
+
+export const signedPct = (n: number | null | undefined) =>
+  n == null || !Number.isFinite(n) ? "—" : `${n > 0 ? "+" : ""}${n.toLocaleString("es-ES", { maximumFractionDigits: 1 })}%`;
