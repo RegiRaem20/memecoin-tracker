@@ -1,7 +1,7 @@
 import { useParams, useNavigate } from "react-router-dom";
 import { useApp } from "../core/AppContext";
 import { currentFills, openOrders, paperPortfolio } from "../core/engine";
-import { livePnl, quote } from "../core/live";
+import { entryInfo, livePnl, quote } from "../core/live";
 import { ago, PHASE_LABEL, price, PROTOCOL_LABEL, shortAddr, usd } from "../lib/format";
 import { AnimatedNumber, ChangePill } from "../ui/Animated";
 import PositionCard from "../ui/PositionCard";
@@ -21,6 +21,7 @@ export default function TokenPage() {
   const orders = openOrders(state, mint);
   const pos = paperPortfolio(state).positions.find((x) => x.mint === mint);
   const pnl = pos ? livePnl(pos, q) : null;
+  const entry = pnl ? entryInfo(fills, mint) : null;
   const buys = m?.buys24h ?? null, sells = m?.sells24h ?? null;
   const buyShare = buys != null && sells != null && buys + sells > 0 ? (buys / (buys + sells)) * 100 : null;
 
@@ -83,7 +84,7 @@ export default function TokenPage() {
         </div>
       </div>
 
-      {pnl && <PositionCard pnl={pnl} mcNow={q.mcUsd} />}
+      {pnl && <PositionCard pnl={pnl} mcNow={q.mcUsd} entry={entry} />}
 
       <TradeChart
         pool={t.pairAddress}
@@ -92,7 +93,7 @@ export default function TokenPage() {
         lastRefresh={lastRefresh}
         fills={fills}
         orders={orders}
-        entryMc={pnl?.entryMc ?? null}
+        entryMc={entry?.avgMc ?? pnl?.entryMc ?? null}
         mcPerSol={q.mcPerSol}
         usdPerSol={q.usdPerSol}
       />

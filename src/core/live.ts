@@ -2,7 +2,7 @@
 import { simulateSell, type Position } from "../../supabase/functions/_shared/paper.ts";
 import type { MarketData } from "../../supabase/functions/_shared/types.ts";
 import { lastKnown } from "./history";
-import type { AppState } from "./types";
+import type { AppState, FillRec } from "./types";
 
 export interface Quote {
   priceSol: number | null;
@@ -59,5 +59,35 @@ export function livePnl(pos: Position, q: Quote): LivePnl | null {
     multiple: pos.costSol > 0 ? valueSol / pos.costSol : 0,
     entryMc: q.mcPerSol != null ? (pos.costSol / pos.tokens) * q.mcPerSol : null,
     exitSol: exit?.sol ?? null,
+  };
+}
+
+export interface EntryInfo {
+  firstAt: string;
+  lastAt: string;
+  buys: number;
+  /** Market cap medio al que compraste (ponderado por SOL). */
+  avgMc: number | null;
+}
+
+/** Cuándo y a qué market cap entraste en la posición abierta (desde la última vez que estuvo cerrada). */
+export function entryInfo(fills: FillRec[], mint: string): EntryInfo | null {
+  const list = fills.filter((f) => f.mint === mint).sort((a, b) => a.at.localeCompare(b.at) || a.id - b.id);
+  let tokens = 0, bought = 0;
+  let open: FillRec[] = [];
+  for (const f of list) {
+    if (f.side === "compra") {
+      if (tokens <= bought * 1e-6) { open = []; tokens = 0; bought = 0; }
+      tokens += f.tokens; bought += f.tokens; open.push(f);
+    } else tokens -= f.tokens;
+  }
+  if (!open.length || tokens <= bought * 1e-6) return null;
+  const withMc = open.filter((f) => f.mcUsd != null);
+  const sol = withMc.reduce((a, f) => a + f.sol, 0);
+  return {
+    firstAt: open[0].at,
+    lastAt: open[open.length - 1].at,
+    buys: open.length,
+    avgMc: sol > 0 ? withMc.reduce((a, f) => a + (f.mcUsd as number) * f.sol, 0) / sol : null,
   };
 }

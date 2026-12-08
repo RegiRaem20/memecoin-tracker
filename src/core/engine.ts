@@ -168,3 +168,30 @@ export function processOrders(s: AppState, mint: string, candles: Candle[], m: M
   }
   return [state, filled];
 }
+
+/**
+ * Cambia una orden pendiente (market cap objetivo, cantidad y, en ventas, límite ↔ stop).
+ * Se valida igual que al crearla; la orden conserva su número.
+ */
+export function modify(
+  s: AppState, orderId: number,
+  changes: { triggerMcUsd: number; solAmount?: number; tokenFraction?: number; kind?: "limite" | "stop" },
+  m: MarketData | null, now: Date,
+): AppState {
+  const o = openOrders(s).find((x) => x.id === orderId);
+  if (!o) throw new PaperError("Esa orden ya no está pendiente.");
+  const without: AppState = { ...s, paper: { ...s.paper, orders: s.paper.orders.filter((x) => x.id !== orderId) } };
+  const next = o.side === "compra"
+    ? buy(without, o.mint, changes.solAmount ?? o.solAmount ?? 0, "limite", changes.triggerMcUsd, m, now)
+    : sell(without, o.mint, changes.tokenFraction ?? o.tokenFraction ?? 0, changes.kind ?? (o.kind as "limite" | "stop"), changes.triggerMcUsd, m, now);
+  const c = next.paper.orders[next.paper.orders.length - 1];
+  return {
+    ...s,
+    paper: {
+      ...s.paper,
+      orders: s.paper.orders.map((x) => (x.id === orderId
+        ? { ...x, kind: c.kind, solAmount: c.solAmount, tokenFraction: c.tokenFraction, triggerPriceSol: c.triggerPriceSol, triggerMcUsd: c.triggerMcUsd }
+        : x)),
+    },
+  };
+}

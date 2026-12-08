@@ -2,10 +2,11 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { metrics } from "../../supabase/functions/_shared/paper.ts";
 import { useApp } from "../core/AppContext";
-import { cancel, currentFills, openOrders, paperPortfolio, reset } from "../core/engine";
+import { currentFills, openOrders, paperPortfolio, reset } from "../core/engine";
 import type { Order } from "../core/types";
-import { livePnl, quote } from "../core/live";
-import { pct, shortAddr, sol, usd } from "../lib/format";
+import { entryInfo, livePnl, quote } from "../core/live";
+import OrderRow from "../ui/OrderRow";
+import { ago, pct, shortAddr, sol, usd } from "../lib/format";
 import { AnimatedNumber } from "../ui/Animated";
 
 export default function Practice() {
@@ -18,7 +19,7 @@ export default function Practice() {
   const name = (mint: string) => state.tokens[mint]?.symbol ?? shortAddr(mint);
   const live = p.positions.map((x) => {
     const q = quote(state, x.mint, markets.get(x.mint));
-    return { pos: x, q, pnl: livePnl(x, q) };
+    return { pos: x, q, pnl: livePnl(x, q), entry: entryInfo(currentFills(state), x.mint) };
   });
   const openValue = live.reduce((s, x) => s + (x.pnl?.valueSol ?? 0), 0);
   const usdPerSol = live.find((x) => x.q.usdPerSol)?.q.usdPerSol ?? null;
@@ -63,12 +64,15 @@ export default function Practice() {
       <h2>Posiciones abiertas</h2>
       {live.length === 0 ? <p className="muted">Ninguna. Abre la ficha de una moneda para comprar.</p> : (
         <div className="poslist">
-          {live.map(({ pos: x, q, pnl }) => (
+          {live.map(({ pos: x, q, pnl, entry }) => (
             <Link key={x.mint} to={`/token/${x.mint}`} className={`posrow ${pnl == null ? "" : pnl.pnlSol >= 0 ? "win" : "loss"}`}>
-              <div className="posrow-name"><div className="avatar sm">{name(x.mint).slice(0, 2).toUpperCase()}</div><b>{name(x.mint)}</b></div>
+              <div className="posrow-name">
+                <div className="avatar sm">{name(x.mint).slice(0, 2).toUpperCase()}</div>
+                <div><b>{name(x.mint)}</b>{entry && <span className="when">Entraste {fmtWhen(entry.firstAt)}{entry.buys > 1 ? ` · ${entry.buys} compras` : ""}</span>}</div>
+              </div>
               <div><span>Invertido</span><b>{sol(x.costSol)}</b></div>
               <div><span>Vale ahora</span><b><AnimatedNumber value={pnl?.valueSol ?? null} format={(n) => sol(n)} /></b></div>
-              <div><span>MC entrada → ahora</span><b>{usd(pnl?.entryMc)} → {usd(q.mcUsd)}</b></div>
+              <div><span>MC entrada → ahora</span><b>{usd(entry?.avgMc ?? pnl?.entryMc)} → {usd(q.mcUsd)}</b></div>
               <div className="posrow-pnl">
                 <AnimatedNumber value={pnl?.pnlPct ?? null} format={(n) => (n == null ? "—" : `${n > 0 ? "+" : ""}${n.toLocaleString("es-ES", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`)} className="big" colorBySign />
                 <AnimatedNumber value={pnl?.pnlSol ?? null} format={(n) => (n == null ? "—" : `${n > 0 ? "+" : ""}${sol(n)}`)} colorBySign />
@@ -81,19 +85,7 @@ export default function Practice() {
 
       <h2>Órdenes pendientes</h2>
       {open.length === 0 ? <p className="muted">Ninguna.</p> : (
-        <table>
-          <thead><tr><th>Moneda</th><th>Orden</th><th>Market cap</th><th></th></tr></thead>
-          <tbody>
-            {open.map((o) => (
-              <tr key={o.id}>
-                <td><Link to={`/token/${o.mint}`}>{name(o.mint)}</Link></td>
-                <td>{describeOrder(o)}</td>
-                <td>{usd(o.triggerMcUsd)}</td>
-                <td><button className="secondary" onClick={() => update((s) => cancel(s, o.id, new Date()))}>Cancelar</button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="orders">{open.map((o) => <OrderRow key={o.id} order={o} symbol={name(o.mint)} />)}</div>
       )}
 
       <h2>Métricas</h2>
@@ -142,6 +134,9 @@ export default function Practice() {
     </>
   );
 }
+
+const fmtWhen = (iso: string) =>
+  `${new Date(iso).toLocaleString("es-ES", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })} (${ago(iso)})`;
 
 export function describeOrder(o: Pick<Order, "side" | "kind" | "solAmount" | "tokenFraction">) {
   if (o.side === "compra") return `Compra límite de ${sol(o.solAmount, 2)}`;
