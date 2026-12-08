@@ -1,4 +1,27 @@
 # memecoin-tracker
 
-App web privada para seguir memecoins de Solana (Pump.fun y Bonk) con las reglas del vault de Mike.
-Solo analiza: no compra ni vende y nunca pide claves de wallet.
+Web para seguir memecoins de Solana y practicar trading con dinero ficticio. Solo simula: no compra ni vende de verdad y nunca pide claves de wallet.
+
+## Cómo funciona (versión sin registros)
+
+- **Sin cuentas ni claves.** Los datos de mercado vienen de [DexScreener](https://dexscreener.com) y las velas históricas de [GeckoTerminal](https://www.geckoterminal.com), ambos gratis y sin registro.
+- **Todo se guarda en tu navegador** (monedas, historial y práctica). Desde la página de inicio puedes descargar una copia y restaurarla, también en otro dispositivo.
+- **Seguimiento:** con la app abierta, cada minuto actualiza el precio de las monedas seguidas y revisa las órdenes de práctica. Guarda un punto del historial cada 5 minutos.
+- **Al volver a abrirla:** descarga las velas del tiempo en que estuvo cerrada, completa el gráfico (tramo discontinuo) y ejecuta las órdenes límite o stop que se cruzaron. Lo que no puede recuperar: holders, bundles y datos que no estén en las velas.
+- **Práctica:** saldo ficticio en SOL; compras y ventas a mercado al precio del momento, órdenes límite y stop-loss por market cap. Simula un 1% de comisión, 0,0004 SOL de priority fee y bribe, e impacto en precio según la liquidez. Métricas: acierto, múltiplos, drawdown y tamaño medio.
+
+Se publica sola en GitHub Pages con cada cambio en `main` (`.github/workflows/pages.yml`).
+
+## Modo completo (opcional)
+
+`supabase/` contiene una versión con seguimiento 24 h en la nube, holders y vetos (Helius + Supabase). Está aparcada porque necesita registrarse en varios servicios: ver [docs/MODO-COMPLETO.md](docs/MODO-COMPLETO.md).
+
+## Desarrollo
+
+```bash
+npm install
+npm test        # simulación, órdenes, historial, velas
+npm run dev
+```
+
+La lógica compartida (simulación de órdenes, lectura de DexScreener) vive en `supabase/functions/_shared/` sin dependencias externas; la de la versión de navegador en `src/core/`.

@@ -1,0 +1,63 @@
+:root {
+  color-scheme: dark;
+  --bg: #0f1115; --card: #181b22; --line: #2a2f3a; --text: #e8eaf0; --muted: #8a91a2;
+  --ok: #3fb97a; --bad: #e5534b; --warn: #d4a72c; --accent: #6c8cff;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); }
+a { color: var(--accent); text-decoration: none; }
+.container { max-width: 1000px; margin: 0 auto; padding: 24px 16px 64px; }
+.narrow { max-width: 380px; }
+.topbar { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.brand { font-weight: 700; color: var(--text); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+.stack { display: flex; flex-direction: column; gap: 12px; }
+.row { display: flex; gap: 8px; }
+.row input { flex: 1; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+input { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; color: var(--text); padding: 10px 12px; font-size: 15px; }
+button { background: var(--accent); color: white; border: 0; border-radius: 8px; padding: 10px 16px; font-size: 15px; cursor: pointer; }
+button:disabled { opacity: .6; cursor: default; }
+button.secondary { background: transparent; border: 1px solid var(--line); color: var(--text); }
+button.link { background: none; color: var(--muted); padding: 0; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; }
+h2 { margin-top: 32px; font-size: 18px; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+.mono { font-family: ui-monospace, monospace; }
+.error { color: var(--bad); }
+.header-row { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.header-row h1 { margin: 0; }
+.actions { display: flex; gap: 8px; align-items: flex-start; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin-top: 16px; }
+.stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 4px; }
+.verdict { margin-top: 16px; padding: 14px 16px; border-radius: 10px; border: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+.verdict.pasa_vetos { border-color: var(--ok); }
+.verdict.desaprueba { border-color: var(--bad); }
+.verdict.incompleto { border-color: var(--warn); }
+.badge, .status { padding: 2px 8px; border-radius: 99px; font-size: 12px; border: 1px solid var(--line); white-space: nowrap; }
+.badge.pasa_vetos, .status.pasa { color: var(--ok); border-color: var(--ok); }
+.badge.desaprueba, .status.falla { color: var(--bad); border-color: var(--bad); }
+.badge.incompleto, .status.sin_dato { color: var(--warn); border-color: var(--warn); }
+.status.no_aplica { color: var(--muted); }
+@media (max-width: 640px) { .row { flex-direction: column; } th, td { padding: 6px 4px; } }
+.nav { display: flex; gap: 16px; align-items: center; }
+.wrap { flex-wrap: wrap; align-items: flex-end; }
+select { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; color: var(--text); padding: 10px 12px; font-size: 15px; }
+.up { color: var(--ok); }
+.down { color: var(--bad); }
+.footer { margin-top: 48px; }
+.checks { padding-left: 18px; font-size: 14px; }
+.checks li.ok::marker { content: "✓  "; color: var(--ok); }
+.checks li.bad::marker { content: "✕  "; color: var(--bad); }
+.checks li.bad { color: var(--bad); }
+.chart { width: 100%; height: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.chart .grid-line { stroke: var(--line); stroke-width: 1; }
+.chart .axis { fill: var(--muted); font-size: 11px; }
+.chart .line { fill: none; stroke: var(--accent); stroke-width: 2; }
+.chart .line.recovered { stroke-dasharray: 5 4; opacity: .8; }
+.chart .mark-buy { fill: var(--ok); stroke: var(--bg); stroke-width: 2; }
+.chart .mark-sell { fill: var(--bad); stroke: var(--bg); stroke-width: 2; }
