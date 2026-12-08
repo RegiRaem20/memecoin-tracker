@@ -1,0 +1,31 @@
+name: Desplegar Supabase
+
+# Aplica los cambios de base de datos y publica la función de análisis
+# cada vez que cambia algo en supabase/ en la rama main. También se puede lanzar a mano.
+on:
+  push:
+    branches: [main]
+    paths: ["supabase/**"]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+      HELIUS_API_KEY: ${{ secrets.HELIUS_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Conectar con el proyecto
+        run: supabase link --project-ref "$PROJECT_REF"
+      - name: Aplicar cambios de base de datos
+        run: supabase db push
+      - name: Guardar la clave de Helius
+        run: supabase secrets set HELIUS_API_KEY="$HELIUS_API_KEY" --project-ref "$PROJECT_REF"
+      - name: Publicar la función de análisis
+        run: supabase functions deploy analyze-token --project-ref "$PROJECT_REF"

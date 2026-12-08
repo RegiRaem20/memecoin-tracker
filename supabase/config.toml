@@ -1,0 +1,5 @@
+# Configuración mínima para desplegar con la CLI de Supabase desde GitHub Actions.
+project_id = "memecoin-tracker"
+
+[functions.analyze-token]
+verify_jwt = true
