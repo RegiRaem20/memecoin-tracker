@@ -162,3 +162,18 @@ button:not(:disabled):active { transform: translateY(1px); }
 tbody tr { transition: background .15s; }
 tbody tr:hover { background: rgba(255,255,255,.03); }
 @media (max-width: 820px) { table { display: block; overflow-x: auto; white-space: nowrap; } }
+
+.when { display: block; font-size: 12px; color: var(--muted); margin: 2px 0 6px; }
+.orders { display: flex; flex-direction: column; gap: 8px; }
+.order { padding: 12px 16px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--warn); }
+.order.stop { border-left-color: var(--bad); }
+.order.tp { border-left-color: var(--ok); }
+.order.buy { border-left-color: var(--accent2); }
+.order-main { display: grid; grid-template-columns: 1.3fr 1.5fr auto; gap: 12px; align-items: center; }
+.order-coin { margin-right: 8px; font-weight: 700; }
+.order-target { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.order-actions { display: flex; gap: 6px; }
+.order-actions button { padding: 6px 12px; font-size: 13px; }
+.order-edit { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+@media (max-width: 820px) { .order-main { grid-template-columns: 1fr; } }

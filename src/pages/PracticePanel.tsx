@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useApp } from "../core/AppContext";
-import { buy, cancel, openOrders, paperPortfolio, sell } from "../core/engine";
+import { buy, openOrders, paperPortfolio, sell } from "../core/engine";
 import type { AppState } from "../core/types";
 import type { MarketData } from "../../supabase/functions/_shared/types.ts";
 import { pct, sol, usd } from "../lib/format";
-import { describeOrder } from "./Practice";
+import OrderRow from "../ui/OrderRow";
 
 /** Panel de práctica dentro de la ficha de una moneda. */
 export default function PracticePanel({ mint }: { mint: string }) {
@@ -98,18 +98,7 @@ export default function PracticePanel({ mint }: { mint: string }) {
         </>
       )}
 
-      {open.length > 0 && (
-        <table>
-          <tbody>
-            {open.map((o) => (
-              <tr key={o.id}>
-                <td>{describeOrder(o)} a {usd(o.triggerMcUsd)} de MC</td>
-                <td><button className="secondary" onClick={() => act((s) => cancel(s, o.id, new Date()), "Orden cancelada.", false)}>Cancelar</button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+      {open.length > 0 && <div className="orders">{open.map((o) => <OrderRow key={o.id} order={o} />)}</div>}
       {info && <p className="small">{info}</p>}
       {error && <p className="error small">{error}</p>}
       <p className="muted small">

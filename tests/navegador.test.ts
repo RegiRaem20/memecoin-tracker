@@ -110,3 +110,30 @@ describe("velas", () => {
     expect(c[1].high).toBe(3);
   });
 });
+
+describe("modificar órdenes y entrada", () => {
+  it("cambia el MC y el % de una venta, y valida igual que al crearla", async () => {
+    const { modify, openOrders: oo } = await import("../src/core/engine");
+    let s = buy(withToken(), MINT, 0.5, "mercado", null, market(0.00001), NOW);
+    s = sell(s, MINT, 0.5, "limite", 100_000, market(0.00001), NOW);
+    const id = oo(s)[0].id;
+    s = modify(s, id, { triggerMcUsd: 150_000, tokenFraction: 1 }, market(0.00001), NOW);
+    expect(oo(s)).toHaveLength(1);
+    expect(oo(s)[0]).toMatchObject({ id, triggerMcUsd: 150_000, tokenFraction: 1, kind: "limite" });
+    s = modify(s, id, { triggerMcUsd: 30_000, kind: "stop" }, market(0.00001), NOW);
+    expect(oo(s)[0].kind).toBe("stop");
+    expect(() => modify(s, id, { triggerMcUsd: 80_000, kind: "stop" }, market(0.00001), NOW)).toThrow(/por debajo/);
+  });
+  it("dice cuándo y a qué MC entraste", async () => {
+    const { entryInfo } = await import("../src/core/live");
+    const { currentFills } = await import("../src/core/engine");
+    let s = buy(withToken(), MINT, 0.5, "mercado", null, market(0.00001, 50_000), NOW);
+    s = buy(s, MINT, 1.5, "mercado", null, market(0.00002, 100_000), new Date(NOW.getTime() + 60_000));
+    const e = entryInfo(currentFills(s), MINT)!;
+    expect(e.buys).toBe(2);
+    expect(e.firstAt).toBe(NOW.toISOString());
+    expect(e.avgMc).toBeCloseTo((50_000 * 0.5 + 100_000 * 1.5) / 2);
+    s = sell(s, MINT, 1, "mercado", null, market(0.00002, 100_000), new Date(NOW.getTime() + 120_000));
+    expect(entryInfo(currentFills(s), MINT)).toBeNull();
+  });
+});
