@@ -19,6 +19,15 @@ export interface MarketData {
   sells24h: number | null;
   /** % de cambio de precio según DexScreener (5 min, 1 h, 6 h, 24 h). */
   change?: { m5: number | null; h1: number | null; h6: number | null; h24: number | null };
+  /** Datos extra de DexScreener para el chequeo (volumen y operaciones de la última hora, redes, boosts). */
+  extra?: {
+    volumeH1: number | null;
+    volumeM5: number | null;
+    buysH1: number | null;
+    sellsH1: number | null;
+    socials: string[]; // tipos: twitter, telegram, website...
+    boosts: number | null;
+  };
   pairCreatedAt: number | null; // milisegundos
   name: string | null;
   symbol: string | null;

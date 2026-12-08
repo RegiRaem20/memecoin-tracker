@@ -1,0 +1,185 @@
+// Chequeo de fiabilidad con lo que se puede medir sin registros (DexScreener + velas de GeckoTerminal).
+// Usa las reglas del vault (R01, R05, R16, R25, R27, R28, R31, R34/R35, R39, R42). Lo que necesita
+// datos on-chain (authorities, holders, bundles, dev) aparece como "sin dato" y baja la cobertura.
+import type { MarketData } from "../../supabase/functions/_shared/types.ts";
+import type { Candle } from "./gecko";
+import type { Token } from "./types";
+
+export type CheckStatus = "pasa" | "aviso" | "falla" | "bonus" | "sin_dato";
+
+export interface CheckItem {
+  rule: string;
+  title: string;
+  status: CheckStatus;
+  detail: string;
+  /** Puntos que resta (falla/aviso) o suma (bonus). */
+  points: number;
+  veto?: boolean;
+}
+
+export interface CheckResult {
+  score: number; // 0–100 (máximo 80 mientras falten datos on-chain)
+  verdict: "descartar" | "riesgo_alto" | "precaucion" | "aceptable";
+  items: CheckItem[];
+  measured: number;
+  total: number;
+  candlesUsed: boolean;
+}
+
+const fmtUsd = (n: number) => (n >= 1e6 ? `${(n / 1e6).toLocaleString("es-ES", { maximumFractionDigits: 2 })}M $` : n >= 1000 ? `${(n / 1000).toLocaleString("es-ES", { maximumFractionDigits: 1 })}K $` : `${Math.round(n)} $`);
+const pc = (n: number) => `${n.toLocaleString("es-ES", { maximumFractionDigits: 1 })}%`;
+
+/** Reglas que no se pueden medir sin datos on-chain (Helius). */
+const ONCHAIN: [string, string][] = [
+  ["R02", "Mint authority revocada"],
+  ["R03", "Freeze authority revocada"],
+  ["R04", "Liquidez quemada o bloqueada"],
+  ["R26", "Mínimo de 20 holders"],
+  ["R36", "Top 10 holders ≤ 50%"],
+  ["R37", "Dev holdings"],
+  ["R10", "Tendencia del % de bundle"],
+];
+
+export function checkToken(t: Token, m: MarketData | undefined | null, candles: Candle[] | null, now = Date.now()): CheckResult {
+  const items: CheckItem[] = [];
+  const add = (x: CheckItem) => items.push(x);
+
+  // R01 — protocolo
+  add(t.protocol !== "otro"
+    ? { rule: "R01", title: "Protocolo de lanzamiento", status: "pasa", detail: `Lanzada en ${t.protocol === "bonk" ? "Bonk" : "Pump.fun"}.`, points: 0 }
+    : { rule: "R01", title: "Protocolo de lanzamiento", status: "falla", detail: "No se lanzó en Pump.fun ni en Bonk.", points: 100, veto: true });
+
+  if (!m) {
+    for (const [rule, title] of ONCHAIN) add({ rule, title, status: "sin_dato", detail: "Necesita datos on-chain (modo con registro).", points: 0 });
+    return finish(items, false);
+  }
+  const mc = m.marketCapUsd, liq = m.liquidityUsd, vol = m.volume24hUsd;
+  const x = m.extra;
+
+  // R05 — se puede vender (aproximación: ventas reales en 24 h)
+  if (m.buys24h != null && m.sells24h != null) {
+    add(m.sells24h === 0 && m.buys24h >= 20
+      ? { rule: "R05", title: "Se puede vender", status: "falla", detail: `${m.buys24h} compras y ninguna venta en 24 h: posible honeypot.`, points: 100, veto: true }
+      : { rule: "R05", title: "Se puede vender", status: "pasa", detail: `${m.sells24h} ventas reales en 24 h.`, points: 0 });
+  } else add({ rule: "R05", title: "Se puede vender", status: "sin_dato", detail: "Sin datos de operaciones.", points: 0 });
+
+  // R16 — liquidez frente a MC
+  if (liq != null && mc) {
+    const r = (liq / mc) * 100;
+    add(r < 5
+      ? { rule: "R16", title: "Liquidez frente a MC", status: "falla", detail: `Liquidez del ${pc(r)} del MC (${fmtUsd(liq)}): muy fina, vender mueve mucho el precio.`, points: 25 }
+      : r < 10
+        ? { rule: "R16", title: "Liquidez frente a MC", status: "aviso", detail: `Liquidez del ${pc(r)} del MC: algo fina.`, points: 10 }
+        : { rule: "R16", title: "Liquidez frente a MC", status: "pasa", detail: `Liquidez del ${pc(r)} del MC (${fmtUsd(liq)}).`, points: 0 });
+  } else add({ rule: "R16", title: "Liquidez frente a MC", status: "sin_dato", detail: "DexScreener no da la liquidez de este par.", points: 0 });
+
+  // R34/R35 — mínimos de la fase (filtros de Axiom del vault)
+  if (mc != null && vol != null) {
+    const migr = t.phase === "migrada";
+    const minMc = migr ? 15_000 : 10_000, minVol = migr ? 25_000 : 10_000, minLiq = migr ? 8_000 : 0;
+    const fails = [
+      mc < minMc ? `MC ${fmtUsd(mc)} < ${fmtUsd(minMc)}` : null,
+      vol < minVol ? `volumen 24 h ${fmtUsd(vol)} < ${fmtUsd(minVol)}` : null,
+      minLiq && liq != null && liq < minLiq ? `liquidez ${fmtUsd(liq)} < ${fmtUsd(minLiq)}` : null,
+    ].filter(Boolean);
+    add(fails.length
+      ? { rule: migr ? "R35" : "R34", title: "Mínimos de la fase", status: "aviso", detail: `No cumple los filtros de ${migr ? "Migrated" : "Final stretch"}: ${fails.join(", ")}.`, points: 8 * fails.length }
+      : { rule: migr ? "R35" : "R34", title: "Mínimos de la fase", status: "pasa", detail: `Cumple MC, volumen${migr ? " y liquidez" : ""} mínimos de ${migr ? "Migrated" : "Final stretch"}.`, points: 0 });
+  }
+
+  // R39 — perfil midcap (informativo)
+  if (mc != null) {
+    add(mc >= 15_000 && mc <= 50_000
+      ? { rule: "R39", title: "Perfil midcap", status: "bonus", detail: `MC de ${fmtUsd(mc)}: dentro de la franja midcap 15–50K del vault.`, points: 5 }
+      : { rule: "R39", title: "Perfil midcap", status: "pasa", detail: `MC de ${fmtUsd(mc)}: fuera de la franja midcap 15–50K (solo informativo).`, points: 0 });
+  }
+
+  // R42 — volumen anómalo (aproximación a wash trading)
+  if (vol != null && liq) {
+    const turn = vol / liq;
+    const tx = (m.buys24h ?? 0) + (m.sells24h ?? 0);
+    const avgTx = tx > 0 ? vol / tx : null;
+    const balanced = m.buys24h && m.sells24h ? Math.min(m.buys24h, m.sells24h) / Math.max(m.buys24h, m.sells24h) > 0.92 : false;
+    if (turn > 60 || (turn > 25 && balanced)) {
+      add({ rule: "R42", title: "Volumen creíble", status: "aviso", detail: `Volumen ${Math.round(turn)} veces la liquidez en 24 h${balanced ? " y compras ≈ ventas" : ""}${avgTx ? `, operación media ${fmtUsd(avgTx)}` : ""}: posible volumen inflado. Revísalo en el gráfico.`, points: 15 });
+    } else add({ rule: "R42", title: "Volumen creíble", status: "pasa", detail: `Volumen ${turn.toLocaleString("es-ES", { maximumFractionDigits: 1 })} veces la liquidez en 24 h: nada raro a simple vista.`, points: 0 });
+  }
+
+  // R27 — volumen muerto
+  if (x?.volumeH1 != null && mc) {
+    const r = (x.volumeH1 / mc) * 100;
+    add(r < 0.5
+      ? { rule: "R27", title: "Sigue viva", status: "falla", detail: `Solo ${fmtUsd(x.volumeH1)} de volumen en la última hora (${pc(r)} del MC): el movimiento ha perdido vida.`, points: 20 }
+      : r < 2
+        ? { rule: "R27", title: "Sigue viva", status: "aviso", detail: `Volumen de la última hora bajo: ${fmtUsd(x.volumeH1)} (${pc(r)} del MC).`, points: 8 }
+        : { rule: "R27", title: "Sigue viva", status: "pasa", detail: `${fmtUsd(x.volumeH1)} de volumen en la última hora.`, points: 0 });
+  }
+
+  // R31 — precio sin volumen
+  const h1 = m.change?.h1;
+  if (h1 != null && x?.volumeH1 != null && liq) {
+    add(h1 > 30 && x.volumeH1 < liq * 0.5
+      ? { rule: "R31", title: "Subida con volumen", status: "aviso", detail: `Sube ${pc(h1)} en 1 h con poco volumen (${fmtUsd(x.volumeH1)}): posible fake out.`, points: 12 }
+      : { rule: "R31", title: "Subida con volumen", status: "pasa", detail: h1 > 30 ? `Sube ${pc(h1)} en 1 h con volumen que lo acompaña.` : "Sin subida fuerte sin volumen en la última hora.", points: 0 });
+  }
+
+  // Presión compradora en la última hora (informativo, R22/R47 aproximado)
+  if (x?.buysH1 != null && x?.sellsH1 != null && x.buysH1 + x.sellsH1 >= 10) {
+    const r = x.buysH1 / Math.max(1, x.sellsH1);
+    add(r < 0.5
+      ? { rule: "—", title: "Presión de venta (1 h)", status: "aviso", detail: `${x.sellsH1} ventas frente a ${x.buysH1} compras en la última hora: están descargando.`, points: 8 }
+      : { rule: "—", title: "Presión de venta (1 h)", status: "pasa", detail: `${x.buysH1} compras y ${x.sellsH1} ventas en la última hora.`, points: 0 });
+  }
+
+  // R28 — saltos verticales extremos (con velas)
+  if (candles && candles.length >= 5) {
+    const recent = candles.filter((c) => c.at >= now - 6 * 3600_000);
+    let maxUp = 0, maxDown = 0;
+    for (const c of recent) {
+      maxUp = Math.max(maxUp, (c.high - c.open) / c.open);
+      maxDown = Math.max(maxDown, (c.open - c.low) / c.open);
+    }
+    const parts = [maxUp > 0.6 ? `una vela sube ${pc(maxUp * 100)}` : null, maxDown > 0.3 ? `una vela cae ${pc(maxDown * 100)}` : null].filter(Boolean);
+    add(parts.length
+      ? { rule: "R28", title: "Sin saltos verticales", status: "falla", detail: `En las últimas 6 h ${parts.join(" y ")} en 5 min: manipulación o descarga.`, points: 18 }
+      : { rule: "R28", title: "Sin saltos verticales", status: "pasa", detail: `Ninguna vela de 5 min sube más del 60% ni cae más del 30% (últimas 6 h).`, points: 0 });
+  } else add({ rule: "R28", title: "Sin saltos verticales", status: "sin_dato", detail: "Pulsa «Checkear» en la ficha para analizar las velas.", points: 0 });
+
+  // R25 — redes visibles
+  if (x) {
+    const s = x.socials;
+    add(s.includes("twitter") || s.includes("telegram")
+      ? { rule: "R25", title: "Redes visibles", status: "bonus", detail: `Tiene ${[...new Set(s)].join(", ")} enlazados en DexScreener.`, points: 5 }
+      : { rule: "R25", title: "Redes visibles", status: "aviso", detail: "Sin Twitter ni Telegram enlazados en DexScreener.", points: 5 });
+    if (x.boosts) add({ rule: "—", title: "Promoción pagada", status: "aviso", detail: `Tiene ${x.boosts} boosts pagados en DexScreener: el bombo puede ser comprado.`, points: 3 });
+  }
+
+  for (const [rule, title] of ONCHAIN) add({ rule, title, status: "sin_dato", detail: "Necesita datos on-chain (modo con registro).", points: 0 });
+  return finish(items, !!candles);
+}
+
+function finish(items: CheckItem[], candlesUsed: boolean): CheckResult {
+  const veto = items.some((i) => i.veto && i.status === "falla");
+  const minus = items.filter((i) => i.status === "falla" || i.status === "aviso").reduce((a, i) => a + i.points, 0);
+  const plus = items.filter((i) => i.status === "bonus").reduce((a, i) => a + i.points, 0);
+  const measured0 = items.filter((i) => i.status === "sin_dato").length;
+  // Sin datos on-chain no damos más de 80: una nota perfecta daría una falsa seguridad.
+  const cap = measured0 > 0 ? 80 : 100;
+  const score = veto ? 0 : Math.max(0, Math.min(cap, Math.round(100 - minus + plus)));
+  const measured = items.filter((i) => i.status !== "sin_dato").length;
+  return {
+    score,
+    verdict: veto ? "descartar" : score < 45 ? "riesgo_alto" : score < 65 ? "precaucion" : "aceptable",
+    items,
+    measured,
+    total: items.length,
+    candlesUsed,
+  };
+}
+
+export const VERDICT_TEXT: Record<CheckResult["verdict"], string> = {
+  descartar: "Descartar",
+  riesgo_alto: "Riesgo alto",
+  precaucion: "Precaución",
+  aceptable: "Aceptable",
+};
