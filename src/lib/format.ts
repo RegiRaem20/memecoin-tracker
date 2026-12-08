@@ -1,5 +1,5 @@
 export const usd = (n: number | null | undefined) =>
-  n == null ? "—" : n >= 1000 ? `${(n / 1000).toLocaleString("es-ES", { maximumFractionDigits: 1 })}K $` : `${n.toLocaleString("es-ES", { maximumFractionDigits: 2 })} $`;
+  n == null ? "—" : n >= 1_000_000 ? `${(n / 1_000_000).toLocaleString("es-ES", { maximumFractionDigits: 2 })}M $` : n >= 1000 ? `${(n / 1000).toLocaleString("es-ES", { maximumFractionDigits: 1 })}K $` : `${n.toLocaleString("es-ES", { maximumFractionDigits: 2 })} $`;
 
 export const price = (n: number | null | undefined) =>
   n == null ? "—" : `${n.toLocaleString("es-ES", { maximumSignificantDigits: 4 })} $`;
@@ -10,6 +10,7 @@ export const pct = (n: number | null | undefined) =>
 export const ago = (iso: string | number | null | undefined) => {
   if (iso == null) return "—";
   const ms = Date.now() - new Date(iso).getTime();
+  if (ms < 60_000) return `hace ${Math.max(1, Math.round(ms / 1000))} s`;
   const min = Math.round(ms / 60000);
   if (min < 60) return `hace ${min} min`;
   const h = Math.round(min / 60);

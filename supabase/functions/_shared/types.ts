@@ -17,6 +17,8 @@ export interface MarketData {
   volume24hUsd: number | null;
   buys24h: number | null;
   sells24h: number | null;
+  /** % de cambio de precio según DexScreener (5 min, 1 h, 6 h, 24 h). */
+  change?: { m5: number | null; h1: number | null; h6: number | null; h24: number | null };
   pairCreatedAt: number | null; // milisegundos
   name: string | null;
   symbol: string | null;

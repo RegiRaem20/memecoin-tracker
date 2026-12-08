@@ -4,7 +4,9 @@ import { metrics } from "../../supabase/functions/_shared/paper.ts";
 import { useApp } from "../core/AppContext";
 import { cancel, currentFills, openOrders, paperPortfolio, reset } from "../core/engine";
 import type { Order } from "../core/types";
+import { livePnl, quote } from "../core/live";
 import { pct, shortAddr, sol, usd } from "../lib/format";
+import { AnimatedNumber } from "../ui/Animated";
 
 export default function Practice() {
   const { state, markets, update, getState } = useApp();
@@ -14,9 +16,12 @@ export default function Practice() {
   const p = paperPortfolio(state);
   const m = metrics(p.trades, state.paper.startingSol);
   const name = (mint: string) => state.tokens[mint]?.symbol ?? shortAddr(mint);
-  const lastPriceSol = (mint: string) => markets.get(mint)?.priceSol ?? state.history[mint]?.at(-1)?.[2] ?? null;
-  const lastMc = (mint: string) => markets.get(mint)?.marketCapUsd ?? state.history[mint]?.at(-1)?.[3] ?? null;
-  const openValue = p.positions.reduce((s, x) => s + x.tokens * (lastPriceSol(x.mint) ?? 0), 0);
+  const live = p.positions.map((x) => {
+    const q = quote(state, x.mint, markets.get(x.mint));
+    return { pos: x, q, pnl: livePnl(x, q) };
+  });
+  const openValue = live.reduce((s, x) => s + (x.pnl?.valueSol ?? 0), 0);
+  const usdPerSol = live.find((x) => x.q.usdPerSol)?.q.usdPerSol ?? null;
   const equity = p.cash + openValue;
   const start = state.paper.startingSol;
   const open = openOrders(state);
@@ -37,33 +42,41 @@ export default function Practice() {
     <>
       <h1>Práctica</h1>
       {error && <p className="error">{error}</p>}
-      <section className="grid">
-        <Stat label="Valor total" value={sol(equity)} />
-        <Stat label="Resultado" value={`${sol(equity - start)} (${pct(((equity - start) / start) * 100)})`} />
-        <Stat label="SOL disponibles" value={sol(p.available)} />
-        <Stat label="Saldo inicial" value={sol(start, 2)} />
+      <section className={`equity ${equity >= start ? "win" : "loss"}`}>
+        <div>
+          <span className="eyebrow">Valor de tu cuenta</span>
+          <AnimatedNumber value={equity} format={(n) => sol(n)} className="ticker-big" />
+          {usdPerSol && <span className="muted"> ≈ {usd(equity * usdPerSol)}</span>}
+        </div>
+        <div>
+          <span className="eyebrow">Resultado de la sesión</span>
+          <AnimatedNumber value={((equity - start) / start) * 100} format={(n) => (n == null ? "—" : `${n > 0 ? "+" : ""}${n.toLocaleString("es-ES", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`)} className="ticker-big" colorBySign />
+          <AnimatedNumber value={equity - start} format={(n) => (n == null ? "—" : `${n > 0 ? "+" : ""}${sol(n)}`)} colorBySign />
+        </div>
+        <div className="equity-side">
+          <div><span>Disponibles</span><b>{sol(p.available)}</b></div>
+          <div><span>En posiciones</span><b>{sol(openValue)}</b></div>
+          <div><span>Saldo inicial</span><b>{sol(start, 2)}</b></div>
+        </div>
       </section>
 
       <h2>Posiciones abiertas</h2>
-      {p.positions.length === 0 ? <p className="muted">Ninguna. Abre la ficha de una moneda para comprar.</p> : (
-        <table>
-          <thead><tr><th>Moneda</th><th>Coste</th><th>Valor ahora</th><th>Resultado</th><th>MC ahora</th></tr></thead>
-          <tbody>
-            {p.positions.map((x) => {
-              const ps = lastPriceSol(x.mint);
-              const value = ps != null ? x.tokens * ps : null;
-              return (
-                <tr key={x.mint}>
-                  <td><Link to={`/token/${x.mint}`}>{name(x.mint)}</Link></td>
-                  <td>{sol(x.costSol)}</td>
-                  <td>{sol(value)}</td>
-                  <td className={value == null ? "" : value >= x.costSol ? "up" : "down"}>{value == null ? "—" : pct(((value - x.costSol) / x.costSol) * 100)}</td>
-                  <td>{usd(lastMc(x.mint))}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+      {live.length === 0 ? <p className="muted">Ninguna. Abre la ficha de una moneda para comprar.</p> : (
+        <div className="poslist">
+          {live.map(({ pos: x, q, pnl }) => (
+            <Link key={x.mint} to={`/token/${x.mint}`} className={`posrow ${pnl == null ? "" : pnl.pnlSol >= 0 ? "win" : "loss"}`}>
+              <div className="posrow-name"><div className="avatar sm">{name(x.mint).slice(0, 2).toUpperCase()}</div><b>{name(x.mint)}</b></div>
+              <div><span>Invertido</span><b>{sol(x.costSol)}</b></div>
+              <div><span>Vale ahora</span><b><AnimatedNumber value={pnl?.valueSol ?? null} format={(n) => sol(n)} /></b></div>
+              <div><span>MC entrada → ahora</span><b>{usd(pnl?.entryMc)} → {usd(q.mcUsd)}</b></div>
+              <div className="posrow-pnl">
+                <AnimatedNumber value={pnl?.pnlPct ?? null} format={(n) => (n == null ? "—" : `${n > 0 ? "+" : ""}${n.toLocaleString("es-ES", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`)} className="big" colorBySign />
+                <AnimatedNumber value={pnl?.pnlSol ?? null} format={(n) => (n == null ? "—" : `${n > 0 ? "+" : ""}${sol(n)}`)} colorBySign />
+                {pnl?.pnlUsd != null && <span className="muted small">{pnl.pnlUsd >= 0 ? "+" : "−"}{usd(Math.abs(pnl.pnlUsd))}</span>}
+              </div>
+            </Link>
+          ))}
+        </div>
       )}
 
       <h2>Órdenes pendientes</h2>

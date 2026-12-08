@@ -1,0 +1,261 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AreaSeries, CandlestickSeries, ColorType, createChart, createSeriesMarkers, CrosshairMode, HistogramSeries, LineStyle,
+  type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
+} from "lightweight-charts";
+import type { MarketData } from "../../supabase/functions/_shared/types.ts";
+import { applyLive, fetchRecentCandles, TF_MS, type Candle, type ChartTf } from "../core/gecko";
+import type { FillRec, Order, Point } from "../core/types";
+import { price, sol, usd } from "../lib/format";
+
+type Mode = "velas" | "linea";
+
+interface Props {
+  pool: string | null;
+  history: Point[];
+  market: MarketData | undefined;
+  lastRefresh: number | null;
+  fills: FillRec[];
+  orders: Order[];
+  entryMc: number | null;
+  /** Conversión de precio en SOL a market cap en USD y a precio en USD. */
+  mcPerSol: number | null;
+  usdPerSol: number | null;
+}
+
+// Caché de velas por par y temporalidad, para no gastar el límite gratis de GeckoTerminal al navegar.
+const cache = new Map<string, { at: number; candles: Candle[] }>();
+const CACHE_MS = 90_000;
+
+const C = { up: "#22c55e", down: "#ef4444", accent: "#7c5cff", text: "#9aa3b5", grid: "rgba(255,255,255,0.05)", buy: "#22c55e", sell: "#ef4444", order: "#f5b942", entry: "#38bdf8" };
+
+/** El gráfico muestra la hora en UTC: desplazamos los tiempos para que se vea la hora local. */
+const toChart = (ms: number) => (Math.floor(ms / 1000) - new Date(ms).getTimezoneOffset() * 60) as UTCTimestamp;
+
+const fmtTime = (ms: number) => new Date(ms).toLocaleString("es-ES", { weekday: "short", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+const signed = (n: number) => `${n > 0 ? "+" : ""}${n.toLocaleString("es-ES", { maximumFractionDigits: 1 })}%`;
+
+interface Row { ms: number; t: UTCTimestamp; o: number; h: number; l: number; c: number; v?: number; recovered?: boolean }
+
+export default function TradeChart(p: Props) {
+  const [mode, setMode] = useState<Mode>(p.pool ? "velas" : "linea");
+  const [tf, setTf] = useState<ChartTf>("1m");
+  const [candles, setCandles] = useState<Candle[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const tip = useRef<HTMLDivElement>(null);
+  const chart = useRef<IChartApi | null>(null);
+  const main = useRef<ISeriesApi<"Candlestick"> | ISeriesApi<"Area"> | null>(null);
+  const vol = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const markers = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+  const rowsRef = useRef<Row[]>([]);
+  const fitted = useRef(false);
+  const propsRef = useRef(p);
+  propsRef.current = p;
+
+  // Velas de GeckoTerminal (en SOL).
+  useEffect(() => {
+    if (mode !== "velas" || !p.pool) return;
+    let alive = true;
+    const key = `${p.pool}:${tf}`;
+    const load = async (force: boolean) => {
+      const hit = cache.get(key);
+      if (!force && hit && Date.now() - hit.at < CACHE_MS) {
+        setCandles(hit.candles);
+        return;
+      }
+      setLoading(true);
+      try {
+        const c = await fetchRecentCandles(p.pool!, tf);
+        cache.set(key, { at: Date.now(), candles: c });
+        if (alive) { setCandles(c); setError(null); }
+      } catch (e) {
+        if (alive) setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (alive) setLoading(false);
+      }
+    };
+    setCandles(cache.get(key)?.candles ?? null);
+    fitted.current = false;
+    load(false);
+    const timer = setInterval(() => document.visibilityState === "visible" && load(true), 120_000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [mode, tf, p.pool]);
+
+  // Filas a dibujar, en market cap USD.
+  const rows: Row[] = useMemo(() => {
+    const k = p.mcPerSol;
+    if (mode === "velas") {
+      if (!candles || !k) return [];
+      let list = candles;
+      if (p.market?.priceSol && p.lastRefresh) list = applyLive(list, p.lastRefresh, p.market.priceSol, TF_MS[tf]);
+      return list.map((c) => ({ ms: c.at, t: toChart(c.at), o: c.open * k, h: c.high * k, l: c.low * k, c: c.close * k, v: c.volume }));
+    }
+    const pts = p.history.filter((x) => x[3] != null).map((x) => ({ ms: x[0], mc: x[3] as number, rec: x[6] === 1 }));
+    if (p.market?.marketCapUsd != null && p.lastRefresh && (!pts.length || p.lastRefresh > pts[pts.length - 1].ms)) {
+      pts.push({ ms: p.lastRefresh, mc: p.market.marketCapUsd, rec: false });
+    }
+    const out: Row[] = [];
+    for (const x of pts) {
+      const t = toChart(x.ms);
+      if (out.length && out[out.length - 1].t >= t) continue;
+      out.push({ ms: x.ms, t, o: x.mc, h: x.mc, l: x.mc, c: x.mc, recovered: x.rec });
+    }
+    return out;
+  }, [mode, candles, p.history, p.market, p.lastRefresh, p.mcPerSol, tf]);
+  rowsRef.current = rows;
+
+  // Crear el gráfico (al cambiar de modo se rehace).
+  useEffect(() => {
+    if (!box.current) return;
+    const ch = createChart(box.current, {
+      autoSize: true,
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: C.text, fontFamily: "Inter, system-ui, sans-serif", attributionLogo: true },
+      grid: { vertLines: { color: C.grid }, horzLines: { color: C.grid } },
+      crosshair: { mode: CrosshairMode.Magnet, vertLine: { color: "rgba(124,92,255,.6)", labelBackgroundColor: C.accent }, horzLine: { color: "rgba(124,92,255,.6)", labelBackgroundColor: C.accent } },
+      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.1, bottom: mode === "velas" ? 0.22 : 0.05 } },
+      timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false, rightOffset: 4 },
+      localization: { locale: "es-ES", priceFormatter: (v: number) => usd(v) },
+    });
+    const priceFormat = { type: "custom" as const, formatter: (v: number) => usd(v), minMove: 0.01 };
+    let s: ISeriesApi<"Candlestick"> | ISeriesApi<"Area">;
+    if (mode === "velas") {
+      s = ch.addSeries(CandlestickSeries, { upColor: C.up, downColor: C.down, wickUpColor: C.up, wickDownColor: C.down, borderVisible: false, priceFormat });
+      vol.current = ch.addSeries(HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false });
+      ch.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+    } else {
+      s = ch.addSeries(AreaSeries, { lineColor: C.accent, topColor: "rgba(124,92,255,.45)", bottomColor: "rgba(124,92,255,0)", lineWidth: 2, priceFormat, crosshairMarkerRadius: 5 });
+      vol.current = null;
+    }
+    main.current = s;
+    markers.current = createSeriesMarkers(s, []);
+    chart.current = ch;
+    fitted.current = false;
+
+    ch.subscribeCrosshairMove((param) => {
+      const el = tip.current;
+      if (!el) return;
+      if (!param.time || !param.point || param.point.x < 0 || param.point.y < 0) { el.style.opacity = "0"; return; }
+      const row = rowsRef.current.find((r) => r.t === param.time);
+      if (!row) { el.style.opacity = "0"; return; }
+      const q = propsRef.current;
+      const mc = row.c;
+      const ps = q.mcPerSol ? mc / q.mcPerSol : null;
+      const pu = ps != null && q.usdPerSol != null ? ps * q.usdPerSol : null;
+      const idx = rowsRef.current.indexOf(row);
+      const prev = idx > 0 ? rowsRef.current[idx - 1].c : null;
+      const chg = mode === "velas" ? ((row.c - row.o) / row.o) * 100 : prev ? ((row.c - prev) / prev) * 100 : null;
+      const now = q.market?.marketCapUsd ?? null;
+      const lines = [
+        `<div class="tip-time">${fmtTime(row.ms)}${row.recovered ? " · recuperado" : ""}</div>`,
+        `<div class="tip-big">${usd(mc)} <span class="${chg == null ? "" : chg >= 0 ? "up" : "down"}">${chg == null ? "" : signed(chg)}</span></div>`,
+        mode === "velas" ? `<div class="tip-ohlc">A ${usd(row.o)} · Máx ${usd(row.h)} · Mín ${usd(row.l)}</div>` : "",
+        `<div>Precio <b>${price(pu)}</b> · <b>${ps == null ? "—" : sol(ps, 9)}</b></div>`,
+        row.v ? `<div>Volumen <b>${usd(row.v)}</b></div>` : "",
+        now ? `<div>Hasta ahora <b class="${now >= mc ? "up" : "down"}">${signed(((now - mc) / mc) * 100)}</b></div>` : "",
+        q.entryMc ? `<div>Frente a tu entrada <b class="${mc >= q.entryMc ? "up" : "down"}">${signed(((mc - q.entryMc) / q.entryMc) * 100)}</b></div>` : "",
+      ];
+      el.innerHTML = lines.join("");
+      const w = box.current!.clientWidth;
+      const x = param.point.x + 18 + 240 > w ? param.point.x - 258 : param.point.x + 18;
+      el.style.transform = `translate(${Math.max(0, x)}px, ${Math.max(0, param.point.y - 40)}px)`;
+      el.style.opacity = "1";
+    });
+
+    return () => {
+      markers.current?.detach();
+      ch.remove();
+      chart.current = null;
+      main.current = null;
+      vol.current = null;
+      markers.current = null;
+    };
+  }, [mode]);
+
+  // Datos.
+  useEffect(() => {
+    const s = main.current;
+    if (!s) return;
+    if (mode === "velas") {
+      (s as ISeriesApi<"Candlestick">).setData(rows.map((r) => ({ time: r.t, open: r.o, high: r.h, low: r.l, close: r.c })));
+      vol.current?.setData(rows.map((r) => ({ time: r.t, value: r.v ?? 0, color: r.c >= r.o ? "rgba(34,197,94,.35)" : "rgba(239,68,68,.35)" })));
+    } else {
+      (s as ISeriesApi<"Area">).setData(rows.map((r) => ({ time: r.t, value: r.c })));
+      const up = rows.length < 2 || rows[rows.length - 1].c >= rows[0].c;
+      (s as ISeriesApi<"Area">).applyOptions(up
+        ? { lineColor: C.up, topColor: "rgba(34,197,94,.4)", bottomColor: "rgba(34,197,94,0)" }
+        : { lineColor: C.down, topColor: "rgba(239,68,68,.4)", bottomColor: "rgba(239,68,68,0)" });
+    }
+    if (rows.length && !fitted.current) {
+      fitted.current = true;
+      if (mode === "velas" && rows.length > 120) chart.current?.timeScale().setVisibleLogicalRange({ from: rows.length - 120, to: rows.length + 4 });
+      else chart.current?.timeScale().fitContent();
+    }
+  }, [rows, mode]);
+
+  // Marcas de compra/venta, tu entrada y órdenes pendientes.
+  useEffect(() => {
+    const s = main.current;
+    if (!s || !rows.length) return;
+    const snap = (ms: number) => {
+      let best = rows[0];
+      for (const r of rows) if (r.ms <= ms) best = r; else break;
+      return best.t;
+    };
+    const ms: SeriesMarker<Time>[] = p.fills
+      .map((f) => ({ f, at: new Date(f.at).getTime() }))
+      .filter(({ at }) => at >= rows[0].ms - (mode === "velas" ? TF_MS[tf] : 0))
+      .sort((a, b) => a.at - b.at)
+      .map(({ f, at }) => ({
+        time: snap(at),
+        position: f.side === "compra" ? "belowBar" : "aboveBar",
+        color: f.side === "compra" ? C.buy : C.sell,
+        shape: f.side === "compra" ? "arrowUp" : "arrowDown",
+        text: `${f.side === "compra" ? "Compra" : "Venta"} ${f.sol.toLocaleString("es-ES", { maximumFractionDigits: 2 })} SOL`,
+      }));
+    markers.current?.setMarkers(ms);
+    const lines = [
+      p.entryMc ? s.createPriceLine({ price: p.entryMc, color: C.entry, lineWidth: 2, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "Tu entrada" }) : null,
+      ...p.orders.filter((o) => o.triggerMcUsd).map((o) =>
+        s.createPriceLine({ price: o.triggerMcUsd!, color: o.kind === "stop" ? C.sell : C.order, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: `${o.kind === "stop" ? "Stop" : o.side === "compra" ? "Compra lím." : "Venta lím."}` })),
+    ];
+    return () => { for (const l of lines) if (l) try { s.removePriceLine(l); } catch { /* gráfico ya destruido */ } };
+  }, [rows, p.fills, p.orders, p.entryMc, mode, tf]);
+
+  const last = rows.at(-1);
+  const first = rows[0];
+  const rangeChg = last && first ? ((last.c - first.o) / first.o) * 100 : null;
+
+  return (
+    <div className="tchart">
+      <div className="tchart-bar">
+        <div className="seg">
+          <button className={mode === "velas" ? "on" : ""} disabled={!p.pool} onClick={() => setMode("velas")}>Velas</button>
+          <button className={mode === "linea" ? "on" : ""} onClick={() => setMode("linea")}>Línea</button>
+        </div>
+        {mode === "velas" && (
+          <div className="seg">
+            {(["1m", "5m", "15m", "1h"] as ChartTf[]).map((x) => <button key={x} className={tf === x ? "on" : ""} onClick={() => setTf(x)}>{x}</button>)}
+          </div>
+        )}
+        <span className="grow" />
+        {rangeChg != null && <span className={`pill ${rangeChg >= 0 ? "up" : "down"}`}><span className="pill-label">en el gráfico</span> {signed(rangeChg)}</span>}
+        <span className="live"><i /> {loading ? "cargando…" : "en vivo"}</span>
+      </div>
+      <div className="tchart-box" ref={box}>
+        <div className="tip" ref={tip} />
+        {mode === "velas" && !rows.length && (
+          <div className="tchart-empty">{error ?? (p.mcPerSol ? "Cargando velas…" : "Esperando el precio actual…")}</div>
+        )}
+        {mode === "linea" && rows.length < 2 && (
+          <div className="tchart-empty">La línea se dibuja con las mediciones guardadas (una cada 5 min con la app abierta). Usa «Velas» para ver el historial completo.</div>
+        )}
+      </div>
+      {error && rows.length > 0 && <p className="muted small">{error} Se sigue actualizando con el precio en vivo.</p>}
+      <p className="muted small legend">
+        Pasa el ratón por el gráfico para ver precio, market cap y cambio. <span className="lg buy">▲ tus compras</span> <span className="lg sell">▼ tus ventas</span> <span className="lg entry">— tu entrada</span> <span className="lg order">··· órdenes pendientes</span>
+      </p>
+    </div>
+  );
+}

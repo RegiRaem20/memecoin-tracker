@@ -24,7 +24,6 @@ export default function PracticePanel({ mint }: { mint: string }) {
   const mcNow = m?.marketCapUsd ?? null;
   const p = paperPortfolio(state);
   const pos = p.positions.find((x) => x.mint === mint);
-  const value = pos && m?.priceSol ? pos.tokens * m.priceSol : null;
   const open = openOrders(state, mint);
 
   /** Las órdenes a mercado usan el precio de este mismo momento (se pide a DexScreener al pulsar). */
@@ -52,14 +51,7 @@ export default function PracticePanel({ mint }: { mint: string }) {
         <h2 style={{ margin: 0 }}>Práctica</h2>
         <Link to="/practica" className="small">Disponibles: {sol(p.available)} · ver cartera</Link>
       </div>
-      {pos ? (
-        <p>
-          Posición: coste {sol(pos.costSol)}, valor ahora {sol(value)}
-          {value != null && <> ({pct(((value - pos.costSol) / pos.costSol) * 100)})</>}
-        </p>
-      ) : (
-        <p className="muted small">Sin posición en esta moneda.</p>
-      )}
+      {!pos && <p className="muted small">Sin posición en esta moneda. Compra y verás arriba tu ganancia o pérdida en directo.</p>}
 
       <form className="row wrap" onSubmit={(e) => {
         e.preventDefault();
@@ -121,7 +113,7 @@ export default function PracticePanel({ mint }: { mint: string }) {
       {info && <p className="small">{info}</p>}
       {error && <p className="error small">{error}</p>}
       <p className="muted small">
-        Las órdenes pendientes se revisan cada minuto con la app abierta. Si la cierras, al volver se comprueban con las velas de lo ocurrido.
+        Las órdenes pendientes se revisan cada 15 segundos con la app abierta. Si la cierras, al volver se comprueban con las velas de lo ocurrido.
       </p>
     </section>
   );

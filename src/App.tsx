@@ -27,7 +27,7 @@ export default function App() {
         </Routes>
         <p className="muted small footer">
           Datos de mercado: <a href="https://dexscreener.com" target="_blank" rel="noreferrer">DexScreener</a>. Velas históricas:{" "}
-          <a href="https://www.geckoterminal.com" target="_blank" rel="noreferrer">GeckoTerminal</a>. Todo se guarda solo en este navegador.
+          <a href="https://www.geckoterminal.com" target="_blank" rel="noreferrer">GeckoTerminal</a>. Gráficos: <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noreferrer">TradingView Lightweight Charts</a>. Todo se guarda solo en este navegador.
         </p>
       </main>
     </>
