@@ -16,6 +16,7 @@ jobs:
       SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
       PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
       HELIUS_API_KEY: ${{ secrets.HELIUS_API_KEY }}
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
     steps:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
@@ -25,7 +26,10 @@ jobs:
         run: supabase link --project-ref "$PROJECT_REF"
       - name: Aplicar cambios de base de datos
         run: supabase db push
-      - name: Guardar la clave de Helius
-        run: supabase secrets set HELIUS_API_KEY="$HELIUS_API_KEY" --project-ref "$PROJECT_REF"
-      - name: Publicar la función de análisis
-        run: supabase functions deploy analyze-token --project-ref "$PROJECT_REF"
+      - name: Guardar las claves de las funciones
+        run: supabase secrets set HELIUS_API_KEY="$HELIUS_API_KEY" CRON_SECRET="$CRON_SECRET" --project-ref "$PROJECT_REF"
+      - name: Publicar las funciones
+        run: |
+          supabase functions deploy analyze-token --project-ref "$PROJECT_REF"
+          supabase functions deploy paper-trade --project-ref "$PROJECT_REF"
+          supabase functions deploy track-tokens --no-verify-jwt --project-ref "$PROJECT_REF"

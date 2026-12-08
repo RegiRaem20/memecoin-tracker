@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { analyze } from "../lib/analyze";
-import { ago, pct, PHASE_LABEL, price, PROTOCOL_LABEL, shortAddr, STATUS_LABEL, usd, VERDICT_LABEL } from "../lib/format";
+import { ago, pct, TRACKING_LABEL, PHASE_LABEL, price, PROTOCOL_LABEL, shortAddr, STATUS_LABEL, usd, VERDICT_LABEL } from "../lib/format";
 import { supabase } from "../lib/supabase";
+import PracticePanel from "./PracticePanel";
 import type { HoldersSummary, MarketData, MintInfo, RuleResult } from "../../supabase/functions/_shared/types.ts";
 
 interface Snapshot {
@@ -22,14 +23,16 @@ export default function TokenPage() {
   const { mint = "" } = useParams();
   const [snaps, setSnaps] = useState<Snapshot[]>([]);
   const [protocol, setProtocol] = useState<string | null>(null);
+  const [tracking, setTracking] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function load() {
     const { data } = await supabase.from("snapshots").select("*").eq("mint", mint).order("taken_at", { ascending: false }).limit(50);
     setSnaps((data as Snapshot[]) ?? []);
-    const { data: t } = await supabase.from("tokens").select("protocol").eq("mint", mint).maybeSingle();
+    const { data: t } = await supabase.from("tokens").select("protocol,tracking").eq("mint", mint).maybeSingle();
     setProtocol(t?.protocol ?? null);
+    setTracking(t?.tracking ?? null);
   }
 
   useEffect(() => {
@@ -71,6 +74,7 @@ export default function TokenPage() {
         </div>
       </div>
       {error && <p className="error">{error}</p>}
+      <p className="muted small">{TRACKING_LABEL[tracking ?? ""] ?? ""}</p>
 
       <div className={`verdict ${s.verdict}`}>
         <strong>{VERDICT_LABEL[s.verdict ?? ""] ?? "—"}</strong>
@@ -95,6 +99,8 @@ export default function TokenPage() {
         <Stat label="Holders" value={s.holders ? String(s.holders.holderCount) : "—"} />
         <Stat label="Top 10 (solo wallets)" value={pct(s.holders?.top10Pct)} />
       </section>
+
+      <PracticePanel mint={mint} mcNow={m?.marketCapUsd ?? null} />
 
       <h2>Vetos</h2>
       <table>

@@ -3,3 +3,10 @@ project_id = "memecoin-tracker"
 
 [functions.analyze-token]
 verify_jwt = true
+
+[functions.paper-trade]
+verify_jwt = true
+
+# La llama el cron de la base de datos, que se identifica con el secreto CRON_SECRET.
+[functions.track-tokens]
+verify_jwt = false

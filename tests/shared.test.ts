@@ -110,7 +110,7 @@ describe("holders", () => {
 describe("vetos", () => {
   const market: MarketData = {
     pairAddress: "P", dexId: "pumpswap", allDexIds: ["pumpswap"], priceUsd: 1, marketCapUsd: 30000, liquidityUsd: 9000,
-    volume24hUsd: 40000, buys24h: 400, sells24h: 300, pairCreatedAt: 0, name: "Gato", symbol: "GATO",
+    priceSol: 0.000005, volume24hUsd: 40000, buys24h: 400, sells24h: 300, pairCreatedAt: 0, name: "Gato", symbol: "GATO",
   };
   const mint: MintInfo = { tokenProgram: TOKEN_PROGRAM, isToken2022: false, mintAuthority: null, freezeAuthority: null,
     decimals: 6, supply: 1e9, transferFeeBps: null, riskyExtensions: [] };

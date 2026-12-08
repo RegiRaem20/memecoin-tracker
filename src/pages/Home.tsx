@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { analyze } from "../lib/analyze";
 import { ago, PHASE_LABEL, PROTOCOL_LABEL, shortAddr, VERDICT_LABEL } from "../lib/format";
 import { supabase } from "../lib/supabase";
+import { MONTHLY_CREDITS } from "../../supabase/functions/_shared/schedule.ts";
 
 interface TokenRow {
   mint: string;
@@ -12,10 +13,9 @@ interface TokenRow {
   phase: string | null;
   last_verdict: string | null;
   last_snapshot_at: string | null;
+  tracking: string | null;
 }
 
-// Cupo gratis de Helius: 1.000.000 créditos al mes.
-const MONTHLY_CREDITS = 1_000_000;
 
 export default function Home() {
   const [tokens, setTokens] = useState<TokenRow[]>([]);
@@ -28,7 +28,7 @@ export default function Home() {
   async function load() {
     const { data } = await supabase
       .from("tokens")
-      .select("mint,name,symbol,protocol,phase,last_verdict,last_snapshot_at")
+      .select("mint,name,symbol,protocol,phase,last_verdict,last_snapshot_at,tracking")
       .eq("archived", false)
       .order("last_snapshot_at", { ascending: false });
     setTokens(data ?? []);
@@ -70,7 +70,7 @@ export default function Home() {
       ) : (
         <table>
           <thead>
-            <tr><th>Moneda</th><th>Protocolo</th><th>Fase</th><th>Veredicto</th><th>Última foto</th></tr>
+            <tr><th>Moneda</th><th>Protocolo</th><th>Fase</th><th>Veredicto</th><th>Última foto</th><th>Seguimiento</th></tr>
           </thead>
           <tbody>
             {tokens.map((t) => (
@@ -80,6 +80,7 @@ export default function Home() {
                 <td>{PHASE_LABEL[t.phase ?? ""] ?? "—"}</td>
                 <td><span className={`badge ${t.last_verdict}`}>{VERDICT_LABEL[t.last_verdict ?? ""] ?? "—"}</span></td>
                 <td>{ago(t.last_snapshot_at)}</td>
+                <td>{t.tracking === "activo" ? "Activo" : t.tracking === "muerta" ? "Parado (muerta)" : "Terminado"}</td>
               </tr>
             ))}
           </tbody>

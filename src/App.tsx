@@ -5,6 +5,7 @@ import { configured, supabase } from "./lib/supabase";
 import Login from "./pages/Login";
 import Home from "./pages/Home";
 import TokenPage from "./pages/TokenPage";
+import Practice from "./pages/Practice";
 
 export default function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
@@ -29,13 +30,17 @@ export default function App() {
   return (
     <>
       <header className="topbar">
-        <Link to="/" className="brand">Memecoin Tracker</Link>
+        <nav className="nav">
+          <Link to="/" className="brand">Memecoin Tracker</Link>
+          <Link to="/practica">Práctica</Link>
+        </nav>
         <button className="link" onClick={() => supabase.auth.signOut()}>Salir</button>
       </header>
       <main className="container">
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/token/:mint" element={<TokenPage />} />
+          <Route path="/practica" element={<Practice />} />
         </Routes>
       </main>
     </>

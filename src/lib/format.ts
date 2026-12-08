@@ -34,3 +34,9 @@ export const PHASE_LABEL: Record<string, string> = {
 export const PROTOCOL_LABEL: Record<string, string> = { pumpfun: "Pump.fun", bonk: "Bonk", otro: "Otro" };
 
 export const STATUS_LABEL: Record<string, string> = { pasa: "Pasa", falla: "Falla", sin_dato: "Sin dato", no_aplica: "No aplica" };
+
+export const TRACKING_LABEL: Record<string, string> = {
+  activo: "En seguimiento automático: fotos cada 5 min las primeras 6 h, luego cada 30 min y cada hora hasta 7 días.",
+  terminado: "Seguimiento terminado (7 días). Pega el contrato de nuevo para volver a seguirla.",
+  muerta: "Seguimiento parado: casi sin liquidez ni volumen. Pega el contrato de nuevo para volver a seguirla.",
+};

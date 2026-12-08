@@ -3,6 +3,8 @@ import type { MarketData } from "./types.ts";
 // deno-lint-ignore no-explicit-any
 type Pair = any;
 
+const SOL_SYMBOLS = new Set(["SOL", "WSOL"]);
+
 const num = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && v !== "" && Number.isFinite(Number(v)) ? Number(v) : null;
 
@@ -16,6 +18,7 @@ export function parsePairs(pairs: Pair[]): MarketData | null {
     dexId: String(p.dexId ?? ""),
     allDexIds: [...new Set(pairs.map((x) => String(x?.dexId ?? "")).filter(Boolean))],
     priceUsd: num(p.priceUsd),
+    priceSol: SOL_SYMBOLS.has(String(p?.quoteToken?.symbol ?? "").toUpperCase()) ? num(p.priceNative) : null,
     marketCapUsd: num(p.marketCap) ?? num(p.fdv),
     liquidityUsd: num(p?.liquidity?.usd),
     volume24hUsd: num(p?.volume?.h24),
@@ -31,4 +34,34 @@ export async function fetchMarket(mint: string): Promise<MarketData | null> {
   const res = await fetch(`https://api.dexscreener.com/token-pairs/v1/solana/${mint}`);
   if (!res.ok) throw new Error(`DexScreener respondió ${res.status}`);
   return parsePairs(await res.json());
+}
+
+/**
+ * Datos de mercado de varias monedas en una sola llamada (hasta 30 direcciones).
+ * Gratis: no gasta créditos de Helius.
+ */
+export async function fetchMarkets(mints: string[]): Promise<Map<string, MarketData>> {
+  const out = new Map<string, MarketData>();
+  for (let i = 0; i < mints.length; i += 30) {
+    const chunk = mints.slice(i, i + 30);
+    const res = await fetch(`https://api.dexscreener.com/tokens/v1/solana/${chunk.join(",")}`);
+    if (!res.ok) throw new Error(`DexScreener respondió ${res.status}`);
+    const pairs: Pair[] = await res.json();
+    for (const [mint, list] of groupByBaseToken(pairs)) {
+      const m = parsePairs(list);
+      if (m) out.set(mint, m);
+    }
+  }
+  return out;
+}
+
+export function groupByBaseToken(pairs: Pair[]): Map<string, Pair[]> {
+  const g = new Map<string, Pair[]>();
+  for (const p of Array.isArray(pairs) ? pairs : []) {
+    const a = p?.baseToken?.address;
+    if (!a) continue;
+    if (!g.has(a)) g.set(a, []);
+    g.get(a)!.push(p);
+  }
+  return g;
 }

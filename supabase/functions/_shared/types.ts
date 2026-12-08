@@ -11,6 +11,7 @@ export interface MarketData {
   dexId: string;
   allDexIds: string[];
   priceUsd: number | null;
+  priceSol: number | null; // precio en SOL si el par cotiza contra SOL
   marketCapUsd: number | null;
   liquidityUsd: number | null;
   volume24hUsd: number | null;

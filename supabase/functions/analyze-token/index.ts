@@ -3,15 +3,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { analyzeToken } from "../_shared/analyze.ts";
 import { isSolanaAddress } from "../_shared/base58.ts";
-
-const cors = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { ...cors, "content-type": "application/json" } });
+import { cors, json } from "../_shared/http.ts";
+import { saveAnalysis } from "../_shared/store.ts";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -39,31 +32,9 @@ Deno.serve(async (req) => {
   const a = await analyzeToken(address, heliusKey);
   const db = createClient(url, service);
 
-  const { error: tokErr } = await db.from("tokens").upsert({
-    mint: a.mint,
-    name: a.market?.name ?? null,
-    symbol: a.market?.symbol ?? null,
-    protocol: a.protocol,
-    phase: a.phase,
-    last_verdict: a.verdict,
-    last_snapshot_at: a.takenAt,
-  });
-  if (tokErr) return json({ error: `Base de datos: ${tokErr.message}` }, 500);
-
-  const { error: snapErr } = await db.from("snapshots").insert({
-    mint: a.mint,
-    taken_at: a.takenAt,
-    phase: a.phase,
-    market: a.market,
-    mint_info: a.mintInfo,
-    holders: a.holders,
-    rules: a.rules,
-    verdict: a.verdict,
-    credits_used: a.creditsUsed,
-    errors: a.errors,
-  });
-  if (snapErr) return json({ error: `Base de datos: ${snapErr.message}` }, 500);
-
-  await db.rpc("add_credits", { amount: a.creditsUsed });
+  const { data: existing } = await db.from("tokens").select("archived,tracking").eq("mint", a.mint).maybeSingle();
+  const restartTracking = !existing || existing.archived || existing.tracking !== "activo";
+  const err = await saveAnalysis(db, a, { restartTracking });
+  if (err) return json({ error: err }, 500);
   return json(a);
 });

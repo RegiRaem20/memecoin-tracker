@@ -20,7 +20,9 @@ Guarda las claves que vayas copiando en un sitio privado (un gestor de contrase�
 
 ## 3. GitHub (claves para desplegar)
 
-En el repositorio `memecoin-tracker`: **Settings → Secrets and variables → Actions → New repository secret**. Crea estos cuatro:
+Primero inventa una **contraseña del seguimiento automático**: 30 o más letras y números al azar (puedes usar el generador de contraseñas de tu navegador). Sirve para que solo tu base de datos pueda despertar el seguimiento. Guárdala, la usarás dos veces.
+
+En el repositorio `memecoin-tracker`: **Settings → Secrets and variables → Actions → New repository secret**. Crea estos cinco:
 
 | Nombre | Valor |
 | --- | --- |
@@ -28,16 +30,26 @@ En el repositorio `memecoin-tracker`: **Settings → Secrets and variables → A
 | `SUPABASE_DB_PASSWORD` | La contraseña de base de datos del paso 1.2 |
 | `SUPABASE_PROJECT_REF` | El Project ID del paso 1.3 |
 | `HELIUS_API_KEY` | La API key de Helius |
+| `CRON_SECRET` | La contraseña del seguimiento automático que acabas de inventar |
 
 Después: pestaña **Actions → Desplegar Supabase → Run workflow**. Tarda 1–2 minutos y debe terminar en verde.
 
-## 4. Decir a la app quién es el dueño
+## 4. Dueño y seguimiento automático
 
-En Supabase: **SQL Editor → New query**, pega esto con tu email (el mismo del paso 1.7) y pulsa **Run**:
+En Supabase: **SQL Editor → New query**. Pega esto, cambia los tres valores entre comillas y pulsa **Run**:
 
 ```sql
+-- Tu email (el mismo del paso 1.7): solo esta cuenta podrá ver la app.
 insert into public.app_owner (email) values ('tu-email@ejemplo.com');
+
+-- La Project URL del paso 1.4 (sin barra al final).
+select vault.create_secret('https://xxxx.supabase.co', 'project_url');
+
+-- La contraseña del seguimiento automático (la misma que CRON_SECRET en GitHub).
+select vault.create_secret('LA-CONTRASEÑA-DEL-SEGUIMIENTO', 'cron_secret');
 ```
+
+Desde ese momento, la base de datos despierta el seguimiento cada minuto, aunque tengas el ordenador apagado.
 
 ## 5. Vercel (la web)
 
@@ -51,5 +63,7 @@ insert into public.app_owner (email) values ('tu-email@ejemplo.com');
 ## 6. Probar
 
 Abre la dirección de Vercel, entra con el email y la contraseña del paso 1.7, pega el contrato de una memecoin y pulsa **Analizar**.
+
+En la ficha verás el panel **Práctica**: empiezas con 2 SOL ficticios (se cambia en la pestaña Práctica → Reiniciar la cuenta). Unos minutos después, el historial de fotos de la ficha debería empezar a crecer solo: eso confirma que el seguimiento automático funciona.
 
 Si algo falla, copia el mensaje de error (no las claves) y pásaselo a Claude.
