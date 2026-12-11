@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AreaSeries, CandlestickSeries, ColorType, createChart, createSeriesMarkers, CrosshairMode, HistogramSeries, LineStyle,
+  AreaSeries, CandlestickSeries, ColorType, createChart, createSeriesMarkers, CrosshairMode, HistogramSeries, LineSeries, LineStyle,
   type IChartApi, type ISeriesApi, type ISeriesMarkersPluginApi, type SeriesMarker, type Time, type UTCTimestamp,
 } from "lightweight-charts";
 import type { MarketData } from "../../supabase/functions/_shared/types.ts";
 import { applyLive, candlesCached, peekCandles, TF_MS, type Candle, type ChartTf } from "../core/gecko";
 import type { FillRec, Order, Point } from "../core/types";
 import { price, sol, usd } from "../lib/format";
+import { bollinger, ema, macd, rsi, type Bar } from "../core/indicators";
 
 type Mode = "velas" | "linea";
 
@@ -21,7 +22,13 @@ interface Props {
   /** Conversión de precio en SOL a market cap en USD y a precio en USD. */
   mcPerSol: number | null;
   usdPerSol: number | null;
+  /** Avisa de las velas dibujadas (en MC USD) para el panel de análisis técnico. */
+  onBars?: (bars: Bar[], tf: ChartTf | null) => void;
 }
+
+type Ind = { ema: boolean; bb: boolean; rsi: boolean; macd: boolean };
+const IND_KEY = "memecoin-tracker-indicadores";
+const IND_LABEL: Record<keyof Ind, string> = { ema: "EMA 9/21", bb: "Bollinger", rsi: "RSI", macd: "MACD" };
 
 
 const C = { up: "#22c55e", down: "#ef4444", accent: "#7c5cff", text: "#9aa3b5", grid: "rgba(255,255,255,0.05)", buy: "#22c55e", sell: "#ef4444", order: "#f5b942", entry: "#38bdf8" };
@@ -36,7 +43,13 @@ interface Row { ms: number; t: UTCTimestamp; o: number; h: number; l: number; c:
 
 export default function TradeChart(p: Props) {
   const [mode, setMode] = useState<Mode>(p.pool ? "velas" : "linea");
-  const [tf, setTf] = useState<ChartTf>("1m");
+  const [tf, setTf] = useState<ChartTf>("5m");
+  const [ind, setInd] = useState<Ind>(() => {
+    try { return { ema: true, bb: false, rsi: true, macd: false, ...JSON.parse(localStorage.getItem(IND_KEY) ?? "{}") }; } catch { return { ema: true, bb: false, rsi: true, macd: false }; }
+  });
+  useEffect(() => { localStorage.setItem(IND_KEY, JSON.stringify(ind)); }, [ind]);
+  const indKey = `${ind.ema}${ind.bb}${ind.rsi}${ind.macd}`;
+  const extra = useRef<{ key: string; s: ISeriesApi<"Line"> | ISeriesApi<"Histogram"> }[]>([]);
   const [candles, setCandles] = useState<Candle[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -119,6 +132,34 @@ export default function TradeChart(p: Props) {
       vol.current = null;
     }
     main.current = s;
+    const lineOpts = { lineWidth: 1 as const, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, priceFormat };
+    const ex: { key: string; s: ISeriesApi<"Line"> | ISeriesApi<"Histogram"> }[] = [];
+    if (ind.ema) {
+      ex.push({ key: "ema9", s: ch.addSeries(LineSeries, { ...lineOpts, color: "#f5b942" }) });
+      ex.push({ key: "ema21", s: ch.addSeries(LineSeries, { ...lineOpts, color: "#38bdf8" }) });
+    }
+    if (ind.bb) {
+      ex.push({ key: "bbU", s: ch.addSeries(LineSeries, { ...lineOpts, color: "rgba(167,139,250,.7)", lineStyle: LineStyle.Dashed }) });
+      ex.push({ key: "bbM", s: ch.addSeries(LineSeries, { ...lineOpts, color: "rgba(167,139,250,.45)" }) });
+      ex.push({ key: "bbL", s: ch.addSeries(LineSeries, { ...lineOpts, color: "rgba(167,139,250,.7)", lineStyle: LineStyle.Dashed }) });
+    }
+    let pane = 1;
+    if (ind.rsi) {
+      const r = ch.addSeries(LineSeries, { color: "#a78bfa", lineWidth: 2, priceLineVisible: false, lastValueVisible: true, priceFormat: { type: "price", precision: 0, minMove: 1 } }, pane);
+      r.createPriceLine({ price: 70, color: "rgba(239,68,68,.5)", lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false, title: "" });
+      r.createPriceLine({ price: 30, color: "rgba(34,197,94,.5)", lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false, title: "" });
+      ex.push({ key: "rsi", s: r });
+      ch.panes()[pane]?.setHeight(90);
+      pane++;
+    }
+    if (ind.macd) {
+      const fmt = { type: "custom" as const, formatter: (v: number) => usd(v), minMove: 0.01 };
+      ex.push({ key: "macdH", s: ch.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false, priceFormat: fmt }, pane) });
+      ex.push({ key: "macdL", s: ch.addSeries(LineSeries, { color: "#38bdf8", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, priceFormat: fmt }, pane) });
+      ex.push({ key: "macdS", s: ch.addSeries(LineSeries, { color: "#f5b942", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, priceFormat: fmt }, pane) });
+      ch.panes()[pane]?.setHeight(90);
+    }
+    extra.current = ex;
     markers.current = createSeriesMarkers(s, []);
     chart.current = ch;
     fitted.current = false;
@@ -155,13 +196,15 @@ export default function TradeChart(p: Props) {
 
     return () => {
       markers.current?.detach();
+      extra.current = [];
       ch.remove();
       chart.current = null;
       main.current = null;
       vol.current = null;
       markers.current = null;
     };
-  }, [mode]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, indKey]);
 
   // Datos.
   useEffect(() => {
@@ -177,12 +220,29 @@ export default function TradeChart(p: Props) {
         ? { lineColor: C.up, topColor: "rgba(34,197,94,.4)", bottomColor: "rgba(34,197,94,0)" }
         : { lineColor: C.down, topColor: "rgba(239,68,68,.4)", bottomColor: "rgba(239,68,68,0)" });
     }
+    // Indicadores
+    const closes = rows.map((r) => r.c);
+    const put = (arr: (number | null)[]) => rows.flatMap((r, i) => (arr[i] == null ? [] : [{ time: r.t, value: arr[i] as number }]));
+    const e9 = ema(closes, 9), e21 = ema(closes, 21), bb = bollinger(closes), rs = rsi(closes), md = macd(closes);
+    for (const { key, s: x } of extra.current) {
+      if (key === "ema9") x.setData(put(e9));
+      if (key === "ema21") x.setData(put(e21));
+      if (key === "bbU") x.setData(put(bb.upper));
+      if (key === "bbM") x.setData(put(bb.mid));
+      if (key === "bbL") x.setData(put(bb.lower));
+      if (key === "rsi") x.setData(put(rs));
+      if (key === "macdL") x.setData(put(md.line));
+      if (key === "macdS") x.setData(put(md.signal));
+      if (key === "macdH") (x as ISeriesApi<"Histogram">).setData(rows.flatMap((r, i) => (md.hist[i] == null ? [] : [{ time: r.t, value: md.hist[i] as number, color: (md.hist[i] as number) >= 0 ? "rgba(34,197,94,.6)" : "rgba(239,68,68,.6)" }])));
+    }
+    p.onBars?.(rows.map((r) => ({ o: r.o, h: r.h, l: r.l, c: r.c, v: r.v })), mode === "velas" ? tf : null);
     if (rows.length && !fitted.current) {
       fitted.current = true;
       if (mode === "velas" && rows.length > 120) chart.current?.timeScale().setVisibleLogicalRange({ from: rows.length - 120, to: rows.length + 4 });
       else chart.current?.timeScale().fitContent();
     }
-  }, [rows, mode]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, mode, indKey]);
 
   // Marcas de compra/venta, tu entrada y órdenes pendientes.
   useEffect(() => {
@@ -229,11 +289,16 @@ export default function TradeChart(p: Props) {
             {(["1m", "5m", "15m", "1h"] as ChartTf[]).map((x) => <button key={x} className={tf === x ? "on" : ""} onClick={() => setTf(x)}>{x}</button>)}
           </div>
         )}
+        <div className="seg">
+          {(Object.keys(IND_LABEL) as (keyof Ind)[]).map((k) => (
+            <button key={k} className={ind[k] ? "on" : ""} onClick={() => setInd((x) => ({ ...x, [k]: !x[k] }))}>{IND_LABEL[k]}</button>
+          ))}
+        </div>
         <span className="grow" />
         {rangeChg != null && <span className={`pill ${rangeChg >= 0 ? "up" : "down"}`}><span className="pill-label">en el gráfico</span> {signed(rangeChg)}</span>}
         <span className="live"><i /> {loading ? "cargando…" : "en vivo"}</span>
       </div>
-      <div className="tchart-box" ref={box}>
+      <div className="tchart-box" ref={box} style={{ height: 440 + (ind.rsi ? 100 : 0) + (ind.macd ? 100 : 0) }}>
         <div className="tip" ref={tip} />
         {mode === "velas" && !rows.length && (
           <div className="tchart-empty">{error ?? (p.mcPerSol ? "Cargando velas…" : "Esperando el precio actual…")}</div>

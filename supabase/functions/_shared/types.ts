@@ -27,6 +27,8 @@ export interface MarketData {
     sellsH1: number | null;
     socials: string[]; // tipos: twitter, telegram, website...
     boosts: number | null;
+    imageUrl?: string | null;
+    headerUrl?: string | null;
   };
   pairCreatedAt: number | null; // milisegundos
   name: string | null;

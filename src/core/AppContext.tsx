@@ -5,6 +5,7 @@ import { isSolanaAddress } from "../../supabase/functions/_shared/base58.ts";
 import type { MarketData } from "../../supabase/functions/_shared/types.ts";
 import { openOrders, paperPortfolio, processOrders } from "./engine";
 import { fetchCandlesSol } from "./gecko";
+import { daysFromCandles, fetchDailyUsd, mergeDays } from "./daily";
 import { addLivePoint, mergeRecovered, pointFromMarket } from "./history";
 import { loadState, saveState } from "./storage";
 import type { AppState, Point, Token } from "./types";
@@ -33,6 +34,8 @@ interface Ctx {
   getState: () => AppState;
   addToken: (mint: string) => Promise<void>;
   refresh: () => Promise<Map<string, MarketData>>;
+  /** Descarga las velas diarias de una moneda y actualiza su registro diario. */
+  syncDaily: (mint: string, force?: boolean) => Promise<void>;
 }
 
 const AppCtx = createContext<Ctx | null>(null);
@@ -57,6 +60,8 @@ function withMarket(t: Token, m: MarketData): Token {
     phase: detectPhase(m.allDexIds),
     pairAddress: m.pairAddress || t.pairAddress,
     pairCreatedAt: m.pairCreatedAt ?? t.pairCreatedAt,
+    imageUrl: m.extra?.imageUrl ?? t.imageUrl ?? null,
+    headerUrl: m.extra?.headerUrl ?? t.headerUrl ?? null,
   };
 }
 
@@ -155,6 +160,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(timer);
   }, [refresh, runCatchUp]);
 
+  const dailySynced = useRef(new Map<string, number>());
+  const syncDaily = useCallback(async (mint: string, force = false) => {
+    const t = stateRef.current.tokens[mint];
+    if (!t?.pairAddress) return;
+    const lastSync = dailySynced.current.get(mint) ?? 0;
+    if (!force && Date.now() - lastSync < 30 * 60_000) return;
+    dailySynced.current.set(mint, Date.now());
+    const candles = await fetchDailyUsd(t.pairAddress);
+    const m = markets.get(mint);
+    const h = stateRef.current.history[mint] ?? [];
+    const lastP = [...h].reverse().find((p) => p[1] != null && p[3] != null);
+    const supply = m?.marketCapUsd && m.priceUsd ? m.marketCapUsd / m.priceUsd : lastP ? (lastP[3] as number) / (lastP[1] as number) : null;
+    const days = daysFromCandles(candles, supply);
+    update((s) => ({ ...s, daily: { ...(s.daily ?? {}), [mint]: mergeDays(s.daily?.[mint] ?? [], days) } }));
+  }, [markets, update]);
+
   const addToken = useCallback(async (raw: string) => {
     const mint = raw.trim();
     if (!isSolanaAddress(mint)) throw new Error("Eso no parece un contrato de Solana.");
@@ -176,7 +197,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [update]);
 
   return (
-    <AppCtx.Provider value={{ state, markets, lastRefresh, previousVisit: previousVisit.current, catchUp, storageError, update, getState: () => stateRef.current, addToken, refresh }}>
+    <AppCtx.Provider value={{ state, markets, lastRefresh, previousVisit: previousVisit.current, catchUp, storageError, update, getState: () => stateRef.current, addToken, refresh, syncDaily }}>
       {children}
     </AppCtx.Provider>
   );

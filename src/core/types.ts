@@ -12,6 +12,8 @@ export interface Token {
   pairCreatedAt: number | null;
   addedAt: string;
   active: boolean;
+  imageUrl?: string | null;
+  headerUrl?: string | null;
 }
 
 /**
@@ -68,6 +70,8 @@ export interface AppState {
   history: Record<string, Point[]>;
   paper: Paper;
   lastRunAt: string | null; // última vez que la app estuvo abierta actualizando
+  /** Registro diario (precio medio de cada día) por moneda. */
+  daily?: Record<string, import("./daily").DayRec[]>;
 }
 
 export function emptyState(now = new Date()): AppState {

@@ -34,6 +34,8 @@ export function parsePairs(pairs: Pair[]): MarketData | null {
         ...(Array.isArray(p?.info?.websites) && p.info.websites.length ? ["website"] : []),
       ],
       boosts: num(p?.boosts?.active),
+      imageUrl: typeof p?.info?.imageUrl === "string" ? p.info.imageUrl : null,
+      headerUrl: typeof p?.info?.header === "string" ? p.info.header : null,
     },
     change: { m5: num(p?.priceChange?.m5), h1: num(p?.priceChange?.h1), h6: num(p?.priceChange?.h6), h24: num(p?.priceChange?.h24) },
     pairCreatedAt: num(p.pairCreatedAt),

@@ -6,6 +6,12 @@ import { ago, PHASE_LABEL, price, PROTOCOL_LABEL, shortAddr, usd } from "../lib/
 import { AnimatedNumber, ChangePill } from "../ui/Animated";
 import PositionCard from "../ui/PositionCard";
 import TradeChart from "../ui/TradeChart";
+import TaPanel from "../ui/TaPanel";
+import DailyPanel from "../ui/DailyPanel";
+import TokenAvatar from "../ui/TokenAvatar";
+import { useState } from "react";
+import type { Bar } from "../core/indicators";
+import type { ChartTf } from "../core/gecko";
 import PracticePanel from "./PracticePanel";
 import CheckPanel from "../ui/CheckPanel";
 
@@ -13,6 +19,7 @@ export default function TokenPage() {
   const { mint = "" } = useParams();
   const { state, markets, lastRefresh, update } = useApp();
   const navigate = useNavigate();
+  const [bars, setBars] = useState<{ bars: Bar[]; tf: ChartTf | null }>({ bars: [], tf: null });
   const t = state.tokens[mint];
   if (!t) return <p className="muted">No sigues esta moneda. Pega su contrato en la página de inicio.</p>;
   const m = markets.get(mint);
@@ -43,9 +50,10 @@ export default function TokenPage() {
 
   return (
     <>
-      <div className="hero">
+      <div className="hero" style={t.headerUrl ? { ["--banner" as string]: `url("${t.headerUrl}")` } : undefined}>
+        <div className={`hero-bg ${t.headerUrl ? "has" : ""}`} />
         <div className="hero-left">
-          <div className="avatar">{(t.symbol ?? "?").slice(0, 2).toUpperCase()}</div>
+          <TokenAvatar t={t} size="lg" />
           <div>
             <h1>{t.symbol ?? shortAddr(mint)} <span className="muted">{t.name}</span></h1>
             <p className="muted small mono">
@@ -90,7 +98,10 @@ export default function TokenPage() {
         entryMc={entry?.avgMc ?? pnl?.entryMc ?? null}
         mcPerSol={q.mcPerSol}
         usdPerSol={q.usdPerSol}
+        onBars={(b, tf) => setBars((cur) => (cur.bars.length === b.length && cur.bars.at(-1)?.c === b.at(-1)?.c && cur.tf === tf ? cur : { bars: b, tf }))}
       />
+
+      <TaPanel bars={bars.bars} tf={bars.tf} mcNow={q.mcUsd} />
 
       <section className="grid">
         <Stat label="Liquidez" value={<AnimatedNumber value={q.liquidityUsd} format={usd} />} />
@@ -106,6 +117,8 @@ export default function TokenPage() {
       </section>
 
       <CheckPanel token={t} />
+
+      <DailyPanel mint={mint} />
 
       <PracticePanel mint={mint} />
     </>
