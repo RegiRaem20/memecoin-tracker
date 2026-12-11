@@ -3,6 +3,8 @@ import { useApp } from "./core/AppContext";
 import { ago } from "./lib/format";
 import Home from "./pages/Home";
 import Practice from "./pages/Practice";
+import Daily from "./pages/Daily";
+import Ticker from "./ui/Ticker";
 import TokenPage from "./pages/TokenPage";
 
 export default function App() {
@@ -13,17 +15,20 @@ export default function App() {
         <nav className="nav">
           <Link to="/" className="brand">Memecoin Tracker</Link>
           <Link to="/practica">Práctica</Link>
+          <Link to="/diario">Registro diario</Link>
         </nav>
         <span className="muted small">
           {catchUp.running ? `Recuperando lo ocurrido mientras estaba cerrada (${catchUp.done}/${catchUp.total})…` : lastRefresh ? `Actualizado ${ago(lastRefresh)}` : "Conectando…"}
         </span>
       </header>
+      <Ticker />
       <main className="container">
         {storageError && <p className="error">{storageError}</p>}
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/token/:mint" element={<TokenPage />} />
           <Route path="/practica" element={<Practice />} />
+          <Route path="/diario" element={<Daily />} />
         </Routes>
         <p className="muted small footer">
           Datos de mercado: <a href="https://dexscreener.com" target="_blank" rel="noreferrer">DexScreener</a>. Velas históricas:{" "}

@@ -5,6 +5,8 @@ import { useApp } from "../core/AppContext";
 import { lastKnown, pointAt } from "../core/history";
 import { checkToken } from "../core/check";
 import { ScoreBadge } from "../ui/CheckPanel";
+import TokenAvatar from "../ui/TokenAvatar";
+import Sparkline from "../ui/Sparkline";
 import { exportState, importState, storageUsedKb } from "../core/storage";
 import { ago, PROTOCOL_LABEL, shortAddr, signedPct, usd } from "../lib/format";
 
@@ -20,6 +22,8 @@ export default function Home() {
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>(() => {
     try { return JSON.parse(localStorage.getItem(SORT_KEY) ?? "") ; } catch { return { key: "anadida", dir: -1 }; }
   });
+  const [view, setView] = useState<"tarjetas" | "tabla">(() => (localStorage.getItem("memecoin-tracker-vista") as "tabla") ?? "tarjetas");
+  useEffect(() => { localStorage.setItem("memecoin-tracker-vista", view); }, [view]);
   const [filter, setFilter] = useState<"todas" | "activas" | "curva" | "migrada">("todas");
   useEffect(() => { localStorage.setItem(SORT_KEY, JSON.stringify(sort)); }, [sort]);
   const by = (key: SortKey) => setSort((s) => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : key === "nombre" || key === "edad" ? 1 : -1 }));
@@ -108,6 +112,10 @@ export default function Home() {
             <button key={f} className={filter === f ? "on" : ""} onClick={() => setFilter(f)}>{{ todas: "Todas", activas: "En seguimiento", curva: "En curva", migrada: "Migradas" }[f]}</button>
           ))}
         </div>
+        <div className="seg">
+          <button className={view === "tarjetas" ? "on" : ""} onClick={() => setView("tarjetas")}>Tarjetas</button>
+          <button className={view === "tabla" ? "on" : ""} onClick={() => setView("tabla")}>Tabla</button>
+        </div>
         <label className="sortsel">Ordenar por
           <select value={`${sort.key}:${sort.dir}`} onChange={(e) => { const [key, dir] = e.target.value.split(":"); setSort({ key: key as SortKey, dir: Number(dir) as 1 | -1 }); }}>
             <option value="anadida:-1">Añadida (recientes)</option>
@@ -128,6 +136,38 @@ export default function Home() {
       </div>
       {rows.length === 0 ? (
         <p className="muted">{Object.keys(state.tokens).length ? "Ninguna moneda con este filtro." : "Aún no sigues ninguna. Pega un contrato arriba."}</p>
+      ) : view === "tarjetas" ? (
+        <div className="cards">
+          {rows.map(({ t, m, mcNow, change, check, v }) => {
+            const h = (state.history[t.mint] ?? []).filter((p) => p[0] > Date.now() - 24 * 3600_000 && p[3] != null).map((p) => p[3] as number);
+            const spark = h.length >= 2 ? h : (state.daily?.[t.mint] ?? []).slice(-14).map((d) => d.avgMc ?? 0);
+            const ch24 = m?.change?.h24 ?? null;
+            return (
+              <Link key={t.mint} to={`/token/${t.mint}`} className={`coincard ${t.active ? "" : "off"} ${ch24 == null ? "" : ch24 >= 0 ? "win" : "loss"}`}
+                style={t.headerUrl ? { ["--banner" as string]: `url("${t.headerUrl}")` } : undefined}>
+                <div className={`cc-banner ${t.headerUrl ? "has" : ""}`} />
+                <div className="cc-top">
+                  <TokenAvatar t={t} size="md" />
+                  <div className="cc-name"><b>{t.symbol ?? shortAddr(t.mint)}</b><span className="muted small">{t.name}</span></div>
+                  {check && <ScoreBadge r={check} />}
+                </div>
+                <div className="cc-mc"><AnimatedNumber value={mcNow} format={usd} /></div>
+                <Sparkline values={spark} width={260} height={46} />
+                <div className="cc-pills">
+                  <ChangePill label="5m" value={m?.change?.m5} />
+                  <ChangePill label="1h" value={m?.change?.h1} />
+                  <ChangePill label="24h" value={ch24} />
+                </div>
+                <div className="cc-foot muted small">
+                  <span>Liq. {usd(v.liq as number | null)}</span>
+                  <span>Vol. {usd(v.vol as number | null)}</span>
+                  <span>{ago(t.pairCreatedAt).replace("hace ", "")}</span>
+                  {change != null && <span className={change >= 0 ? "up" : "down"}>{signedPct(change)} desde tu visita</span>}
+                </div>
+              </Link>
+            );
+          })}
+        </div>
       ) : (
         <table className="coins">
           <thead>
@@ -141,7 +181,7 @@ export default function Home() {
             {rows.map(({ t, m, mcNow, change, check, v }) => (
               <tr key={t.mint} className={t.active ? "" : "muted"} onClick={() => navigate(`/token/${t.mint}`)} style={{ cursor: "pointer" }}>
                 <td>
-                  <Link to={`/token/${t.mint}`} className="coin"><span className="avatar sm">{(t.symbol ?? "?").slice(0, 2).toUpperCase()}</span><b>{t.symbol ?? shortAddr(t.mint)}</b></Link>
+                  <Link to={`/token/${t.mint}`} className="coin"><TokenAvatar t={t} size="sm" /><b>{t.symbol ?? shortAddr(t.mint)}</b></Link>
                   <div className="muted small">{t.name} · {PROTOCOL_LABEL[t.protocol]} · {t.phase === "migrada" ? "Migrated" : t.phase === "curva" ? "Curva" : "—"}{t.active ? "" : " · parado"}</div>
                 </td>
                 <td><AnimatedNumber value={mcNow} format={usd} /></td>

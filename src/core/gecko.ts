@@ -1,6 +1,20 @@
 // Velas históricas de GeckoTerminal (sin clave, desde tu navegador: ~5 llamadas por minuto).
 // Sirven para recuperar lo que hizo el precio mientras la app estaba cerrada.
 
+// Todas las llamadas a GeckoTerminal pasan por esta cola: una cada 2,5 s como mínimo (límite gratis).
+let chain: Promise<unknown> = Promise.resolve();
+let lastCall = 0;
+export function geckoFetch(url: string): Promise<Response> {
+  const run = chain.then(async () => {
+    const wait = lastCall + 2500 - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    lastCall = Date.now();
+    return fetch(url, { headers: { accept: "application/json" } });
+  });
+  chain = run.catch(() => undefined);
+  return run;
+}
+
 export interface Candle {
   at: number; // milisegundos, inicio de la vela
   open: number;
@@ -34,7 +48,7 @@ export async function fetchCandlesSol(pool: string, since: number, now: number):
   const limit = Math.min(1000, Math.ceil((now - since) / stepMs) + 1);
   const url = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${pool}/ohlcv/${timeframe}` +
     `?aggregate=${aggregate}&limit=${limit}&currency=token&token=base`;
-  const res = await fetch(url, { headers: { accept: "application/json" } });
+  const res = await geckoFetch(url);
   if (!res.ok) throw new Error(`GeckoTerminal respondió ${res.status}`);
   return { candles: parseOhlcv(await res.json()).filter((c) => c.at + stepMs > since), stepMs };
 }
@@ -47,7 +61,7 @@ export async function fetchRecentCandles(pool: string, tf: ChartTf, limit = 300)
   const [timeframe, aggregate] = tf === "1h" ? ["hour", 1] : ["minute", parseInt(tf)];
   const url = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${pool}/ohlcv/${timeframe}` +
     `?aggregate=${aggregate}&limit=${limit}&currency=token&token=base`;
-  const res = await fetch(url, { headers: { accept: "application/json" } });
+  const res = await geckoFetch(url);
   if (res.status === 429) throw new Error("GeckoTerminal pide esperar un minuto (límite gratis).");
   if (!res.ok) throw new Error(`GeckoTerminal respondió ${res.status}`);
   return parseOhlcv(await res.json());

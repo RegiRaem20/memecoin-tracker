@@ -6,6 +6,7 @@ import { currentFills, openOrders, paperPortfolio, reset } from "../core/engine"
 import type { Order } from "../core/types";
 import { entryInfo, livePnl, quote } from "../core/live";
 import OrderRow from "../ui/OrderRow";
+import TokenAvatar from "../ui/TokenAvatar";
 import { ago, pct, shortAddr, sol, usd } from "../lib/format";
 import { AnimatedNumber } from "../ui/Animated";
 
@@ -67,7 +68,7 @@ export default function Practice() {
           {live.map(({ pos: x, q, pnl, entry }) => (
             <Link key={x.mint} to={`/token/${x.mint}`} className={`posrow ${pnl == null ? "" : pnl.pnlSol >= 0 ? "win" : "loss"}`}>
               <div className="posrow-name">
-                <div className="avatar sm">{name(x.mint).slice(0, 2).toUpperCase()}</div>
+                <TokenAvatar t={state.tokens[x.mint] ?? { symbol: name(x.mint), imageUrl: null }} size="sm" />
                 <div><b>{name(x.mint)}</b>{entry && <span className="when">Entraste {fmtWhen(entry.firstAt)}{entry.buys > 1 ? ` · ${entry.buys} compras` : ""}</span>}</div>
               </div>
               <div><span>Invertido</span><b>{sol(x.costSol)}</b></div>
