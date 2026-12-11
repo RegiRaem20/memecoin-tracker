@@ -3,6 +3,8 @@ import { useApp } from "../core/AppContext";
 import { checkToken, VERDICT_TEXT, type CheckResult } from "../core/check";
 import { candlesCached } from "../core/gecko";
 import type { Token } from "../core/types";
+import type { OnchainSnapshot } from "../core/solana";
+import type { PoolStats } from "../core/pool";
 
 const ICON = { pasa: "✓", aviso: "!", falla: "✕", bonus: "+", sin_dato: "?" } as const;
 
@@ -15,7 +17,7 @@ export function ScoreBadge({ r, onClick }: { r: CheckResult; onClick?: () => voi
 }
 
 /** Botón de chequeo y resultado detallado en la ficha. */
-export default function CheckPanel({ token }: { token: Token }) {
+export default function CheckPanel({ token, onchain, pool }: { token: Token; onchain: OnchainSnapshot | null; pool: PoolStats | null }) {
   const { refresh, markets } = useApp();
   const [r, setR] = useState<CheckResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -34,12 +36,12 @@ export default function CheckPanel({ token }: { token: Token }) {
         setNote(`No se pudieron leer las velas (${e instanceof Error ? e.message : e}); el resto del chequeo sí se hizo.`);
       }
     }
-    setR(checkToken(token, m, candles));
+    setR(checkToken(token, m, candles, Date.now(), onchain, pool));
     setBusy(false);
   }
 
   const groups = r ? (["falla", "aviso", "bonus", "pasa", "sin_dato"] as const).map((s) => [s, r.items.filter((i) => i.status === s)] as const) : [];
-  const LABEL = { falla: "Fallan", aviso: "Avisos", bonus: "A favor", pasa: "Pasan", sin_dato: "No medibles sin registro" };
+  const LABEL = { falla: "Fallan", aviso: "Avisos", bonus: "A favor", pasa: "Pasan", sin_dato: "No medibles gratis" };
 
   return (
     <section className="checkpanel">
@@ -57,7 +59,7 @@ export default function CheckPanel({ token }: { token: Token }) {
             <div>
               <div className="verdict-title">{VERDICT_TEXT[r.verdict]}</div>
               <div className="muted small">
-                {r.measured} de {r.total} comprobaciones medidas. Sin registro faltan authorities, holders, bundles y dev: por eso la nota máxima es 80 y no garantiza nada.
+                {r.measured} de {r.total} comprobaciones medidas. {r.items.some((i) => i.rule === "R02" && i.status !== "sin_dato") ? "Incluye authorities y holders leídos de la blockchain. Dev y bundles no se pueden medir gratis: la nota máxima es 95." : "No se pudieron leer authorities ni holders: la nota máxima es 80."}
               </div>
             </div>
           </div>

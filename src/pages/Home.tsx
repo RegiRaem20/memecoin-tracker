@@ -6,6 +6,8 @@ import { lastKnown, pointAt } from "../core/history";
 import { checkToken } from "../core/check";
 import { ScoreBadge } from "../ui/CheckPanel";
 import TokenAvatar from "../ui/TokenAvatar";
+import { getOwnRpc, setOwnRpc } from "../core/solana";
+import { deathMeter } from "../core/library";
 import Sparkline from "../ui/Sparkline";
 import { exportState, importState, storageUsedKb } from "../core/storage";
 import { ago, PROTOCOL_LABEL, shortAddr, signedPct, usd } from "../lib/format";
@@ -24,6 +26,8 @@ export default function Home() {
   });
   const [view, setView] = useState<"tarjetas" | "tabla">(() => (localStorage.getItem("memecoin-tracker-vista") as "tabla") ?? "tarjetas");
   useEffect(() => { localStorage.setItem("memecoin-tracker-vista", view); }, [view]);
+  const [rpcUrl, setRpcUrl] = useState(getOwnRpc());
+  const [rpcSaved, setRpcSaved] = useState(false);
   const [filter, setFilter] = useState<"todas" | "activas" | "curva" | "migrada">("todas");
   useEffect(() => { localStorage.setItem(SORT_KEY, JSON.stringify(sort)); }, [sort]);
   const by = (key: SortKey) => setSort((s) => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : key === "nombre" || key === "edad" ? 1 : -1 }));
@@ -151,6 +155,7 @@ export default function Home() {
                   <div className="cc-name"><b>{t.symbol ?? shortAddr(t.mint)}</b><span className="muted small">{t.name}</span></div>
                   {check && <ScoreBadge r={check} />}
                 </div>
+                {(() => { const d = deathMeter(m, state.history[t.mint] ?? [], state.daily?.[t.mint] ?? []); return d.level !== "viva" || state.graves?.[t.mint] ? <span className={`deathbadge ${state.graves?.[t.mint] ? "muerta" : d.level}`}>{state.graves?.[t.mint] ? "⚰ En el cementerio" : d.level === "muerta" ? "⚰ Muerta" : d.level === "agonizando" ? "Agonizando" : "Enferma"} · {d.score}</span> : null; })()}
                 <div className="cc-mc"><AnimatedNumber value={mcNow} format={usd} /></div>
                 <Sparkline values={spark} width={260} height={46} />
                 <div className="cc-pills">
@@ -208,6 +213,17 @@ export default function Home() {
         <button className="secondary" onClick={download}>Descargar copia</button>
         <button className="secondary" onClick={() => fileRef.current?.click()}>Restaurar copia</button>
         <input ref={fileRef} type="file" accept="application/json" hidden onChange={(e) => e.target.files?.[0] && restore(e.target.files[0])} />
+      </div>
+
+      <h2>Ajustes</h2>
+      <div className="card stack">
+        <label>RPC de Solana propia (opcional)
+          <div className="row">
+            <input placeholder="Vacío = RPC públicas gratuitas (publicnode, solana.com)" value={rpcUrl} onChange={(e) => { setRpcUrl(e.target.value); setRpcSaved(false); }} />
+            <button className="secondary" onClick={() => { setOwnRpc(rpcUrl); setRpcSaved(true); }}>{rpcSaved ? "Guardada" : "Guardar"}</button>
+          </div>
+        </label>
+        <p className="muted small">Solo hace falta si las RPC públicas fallan al leer holders. Puedes pegar la URL de una RPC gratuita (por ejemplo, la de tu cuenta gratis de Helius). Se guarda solo en este navegador.</p>
       </div>
     </>
   );

@@ -14,6 +14,14 @@ import type { Bar } from "../core/indicators";
 import type { ChartTf } from "../core/gecko";
 import PracticePanel from "./PracticePanel";
 import CheckPanel from "../ui/CheckPanel";
+import SecurityPanel from "../ui/SecurityPanel";
+import MarketPanel from "../ui/MarketPanel";
+import LibraryPanel, { GraveWarning } from "../ui/LibraryPanel";
+import { useExtras } from "../core/useExtras";
+import { findSimilar, fingerprint } from "../core/library";
+import { buildReport } from "../core/report";
+import { checkToken } from "../core/check";
+import { daysFromHistory, mergeDays } from "../core/daily";
 
 export default function TokenPage() {
   const { mint = "" } = useParams();
@@ -21,6 +29,8 @@ export default function TokenPage() {
   const navigate = useNavigate();
   const [bars, setBars] = useState<{ bars: Bar[]; tf: ChartTf | null }>({ bars: [], tf: null });
   const t = state.tokens[mint];
+  const extras = useExtras(t);
+  const [copied, setCopied] = useState(false);
   if (!t) return <p className="muted">No sigues esta moneda. Pega su contrato en la página de inicio.</p>;
   const m = markets.get(mint);
   const history = state.history[mint] ?? [];
@@ -31,6 +41,21 @@ export default function TokenPage() {
   const pnl = pos ? livePnl(pos, q) : null;
   const entry = pnl ? entryInfo(fills, mint) : null;
   const buys = m?.buys24h ?? null, sells = m?.sells24h ?? null;
+  const print = state.prints?.[mint] ?? (m ? fingerprint(t, m) : null);
+  const similar = print ? findSimilar(state, mint, print, state.graves ?? {}) : [];
+  const days = mergeDays(daysFromHistory(history), state.daily?.[mint] ?? []);
+
+  function exportReport() {
+    const check = checkToken(t, m, null, Date.now(), extras.onchain, extras.pool);
+    const text = buildReport(state, mint, m, { check, onchain: extras.onchain, pool: extras.pool, bars: bars.bars, tf: bars.tf, similar });
+    navigator.clipboard?.writeText(text).catch(() => undefined);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
+    a.download = `informe-${t.symbol ?? mint.slice(0, 6)}-${new Date().toISOString().slice(0, 10)}.md`;
+    a.click();
+    setCopied(true);
+    setTimeout(() => setCopied(false), 4000);
+  }
   const buyShare = buys != null && sells != null && buys + sells > 0 ? (buys / (buys + sells)) * 100 : null;
 
   function toggle() {
@@ -61,13 +86,24 @@ export default function TokenPage() {
               <a href={`https://dexscreener.com/solana/${t.pairAddress ?? mint}`} target="_blank" rel="noreferrer">DexScreener</a> ·{" "}
               <span className="tag">{PROTOCOL_LABEL[t.protocol]}</span> <span className="tag">{PHASE_LABEL[t.phase]}</span>
             </p>
+            <div className="links">
+              {t.protocol === "pumpfun" && <a className="lnk pump" href={`https://pump.fun/coin/${mint}`} target="_blank" rel="noreferrer">pump.fun · comentarios</a>}
+              {t.protocol === "bonk" && <a className="lnk pump" href={`https://letsbonk.fun/token/${mint}`} target="_blank" rel="noreferrer">letsbonk.fun</a>}
+              <a className="lnk x" href={`https://x.com/search?q=${encodeURIComponent(mint)}&f=live`} target="_blank" rel="noreferrer">Callouts en X (contrato)</a>
+              {t.symbol && <a className="lnk x" href={`https://x.com/search?q=${encodeURIComponent("$" + t.symbol)}&f=live`} target="_blank" rel="noreferrer">${t.symbol} en X</a>}
+              <a className="lnk" href={`https://solscan.io/token/${mint}`} target="_blank" rel="noreferrer">Solscan</a>
+              <a className="lnk" href={`https://gmgn.ai/sol/token/${mint}`} target="_blank" rel="noreferrer">GMGN</a>
+            </div>
           </div>
         </div>
         <div className="actions">
+          <button onClick={exportReport} title="Copia el informe y lo descarga en .md para pegarlo en Claude">{copied ? "¡Copiado! Pégalo en Claude" : "Informe para Claude"}</button>
           <button className="secondary" onClick={toggle}>{t.active ? "Parar seguimiento" : "Reanudar seguimiento"}</button>
           <button className="secondary" onClick={remove}>Borrar</button>
         </div>
       </div>
+
+      <GraveWarning similar={similar} />
 
       <div className="ticker">
         <div>
@@ -103,6 +139,10 @@ export default function TokenPage() {
 
       <TaPanel bars={bars.bars} tf={bars.tf} mcNow={q.mcUsd} />
 
+      <MarketPanel m={m} pool={extras.pool} bars={bars.bars} tf={bars.tf} days={days} mcNow={q.mcUsd} />
+
+      <SecurityPanel oc={extras.onchain} history={state.onchain?.[mint] ?? []} error={extras.onchainError} loading={extras.loading} onReload={extras.reloadOnchain} />
+
       <section className="grid">
         <Stat label="Liquidez" value={<AnimatedNumber value={q.liquidityUsd} format={usd} />} />
         <Stat label="Volumen 24 h" value={<AnimatedNumber value={m?.volume24hUsd ?? null} format={usd} />} />
@@ -116,7 +156,9 @@ export default function TokenPage() {
         <Stat label="Edad del par" value={ago(t.pairCreatedAt)} />
       </section>
 
-      <CheckPanel token={t} />
+      <CheckPanel token={t} onchain={extras.onchain} pool={extras.pool} />
+
+      <LibraryPanel t={t} m={m} similar={similar} />
 
       <DailyPanel mint={mint} />
 

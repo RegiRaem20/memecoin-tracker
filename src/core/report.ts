@@ -1,0 +1,72 @@
+// Informe en texto de una moneda, para pegarlo en Claude y pedir un análisis.
+import type { MarketData } from "../../supabase/functions/_shared/types.ts";
+import type { CheckResult } from "./check";
+import { daysFromHistory, mergeDays } from "./daily";
+import { summarize, type Bar } from "./indicators";
+import { deathMeter, OUTCOME_TEXT, outcome, type Similar } from "./library";
+import type { PoolStats } from "./pool";
+import type { OnchainSnapshot } from "./solana";
+import type { AppState } from "./types";
+
+const n = (x: number | null | undefined, d = 1) => (x == null ? "—" : x.toLocaleString("es-ES", { maximumFractionDigits: d }));
+const usd = (x: number | null | undefined) => (x == null ? "—" : `${n(x, 0)} $`);
+
+export function buildReport(s: AppState, mint: string, m: MarketData | undefined, opts: {
+  check: CheckResult | null; onchain: OnchainSnapshot | null; pool: PoolStats | null; bars: Bar[]; tf: string | null; similar: Similar[];
+}): string {
+  const t = s.tokens[mint];
+  const L: string[] = [];
+  L.push(`# Informe de ${t?.symbol ?? mint} (${t?.name ?? ""})`, "");
+  L.push(`Generado: ${new Date().toLocaleString("es-ES")}. Contrato: ${mint}. Par: ${t?.pairAddress ?? "—"}.`);
+  L.push(`Protocolo: ${t?.protocol}. Fase: ${t?.phase}. Edad del par: ${t?.pairCreatedAt ? n((Date.now() - t.pairCreatedAt) / 3600_000) + " h" : "—"}.`, "");
+  L.push("## Mercado (DexScreener)");
+  L.push(`- Market cap: ${usd(m?.marketCapUsd)} · Precio: ${m?.priceUsd ?? "—"} $ · Liquidez: ${usd(m?.liquidityUsd)} · Volumen 24 h: ${usd(m?.volume24hUsd)}`);
+  L.push(`- Cambio: 5m ${n(m?.change?.m5)}% · 1h ${n(m?.change?.h1)}% · 6h ${n(m?.change?.h6)}% · 24h ${n(m?.change?.h24)}%`);
+  L.push(`- Compras/ventas 24 h: ${m?.buys24h ?? "—"}/${m?.sells24h ?? "—"} · 1 h: ${m?.extra?.buysH1 ?? "—"}/${m?.extra?.sellsH1 ?? "—"}`);
+  if (opts.pool) for (const w of ["m5", "h1", "h6", "h24"] as const) {
+    const x = opts.pool.tx[w];
+    if (x) L.push(`- ${w}: ${x.buyers} compradores / ${x.sellers} vendedores, ${x.buys} compras / ${x.sells} ventas, volumen ${usd(opts.pool.volume[w])}`);
+  }
+  L.push("");
+  if (opts.onchain) {
+    const o = opts.onchain;
+    L.push("## On-chain (RPC pública)");
+    L.push(`- Mint authority: ${o.mintAuthority ? "ACTIVA" : "revocada"} · Freeze authority: ${o.freezeAuthority ? "ACTIVA" : "revocada"}${o.isToken2022 ? " · Token-2022" : ""}`);
+    L.push(`- Top 10 holders (sin liquidez): ${n(o.top10Pct)}% · Mayor wallet: ${n(o.top1Pct)}%`);
+    const evo = s.onchain?.[mint] ?? [];
+    if (evo.length > 1) L.push(`- Evolución top 10: ${evo.map((e) => n(e.top10Pct)).join(" → ")}%`);
+    L.push("");
+  }
+  const ta = summarize(opts.bars);
+  if (ta) {
+    L.push(`## Análisis técnico (velas de ${opts.tf ?? "?"})`);
+    L.push(`- Sesgo: ${ta.bias} (${ta.score})`);
+    for (const x of ta.signals) L.push(`- ${x.name}: ${x.value} — ${x.detail}`);
+    L.push(`- Soporte ${usd(ta.support)} · Resistencia ${usd(ta.resistance)} · Desde el máximo ${n(ta.fromHighPct)}% · Volatilidad por vela ${n(ta.volatilityPct)}%`);
+    L.push(`- Últimos cierres (MC): ${opts.bars.slice(-20).map((b) => n(b.c / 1000, 1) + "K").join(", ")}`, "");
+  }
+  if (opts.check) {
+    L.push(`## Chequeo de fiabilidad: ${opts.check.score}/100 (${opts.check.verdict})`);
+    for (const i of opts.check.items) L.push(`- [${i.status}] ${i.rule} ${i.title}: ${i.detail}`);
+    L.push("");
+  }
+  const days = mergeDays(daysFromHistory(s.history[mint] ?? []), s.daily?.[mint] ?? []).slice(-14);
+  if (days.length) {
+    L.push("## Registro diario (MC medio)");
+    for (const d of days) L.push(`- ${d.day}: ${usd(d.avgMc)} (precio medio ${d.avgUsd})`);
+    L.push("");
+  }
+  const d = deathMeter(m, s.history[mint] ?? [], s.daily?.[mint] ?? [], s.onchain?.[mint] ?? []);
+  const o24 = outcome(s, mint, 24), o7 = outcome(s, mint, 168);
+  L.push("## Biblioteca");
+  L.push(`- Medidor de muerte: ${d.score}/100 (${d.level}). ${d.reasons.join("; ")}`);
+  L.push(`- Desenlace 24 h: ${OUTCOME_TEXT[o24.result]} ${n(o24.changePct)}% · 7 días: ${OUTCOME_TEXT[o7.result]} ${n(o7.changePct)}%`);
+  for (const x of opts.similar) L.push(`- Parecida (${x.score}%): ${x.symbol} — ${x.dead ? "murió" : OUTCOME_TEXT[x.outcome]} ${n(x.changePct)}%`);
+  const fills = s.paper.fills.filter((f) => f.mint === mint);
+  if (fills.length) {
+    L.push("", "## Mis operaciones de práctica");
+    for (const f of fills) L.push(`- ${f.at}: ${f.side} ${n(f.sol, 3)} SOL a MC ${usd(f.mcUsd)}`);
+  }
+  L.push("", "---", "Pregunta para Claude: con estos datos y las reglas de mi vault, ¿qué riesgos ves, qué patrón sigue y en qué rango de MC tendría sentido entrar o salir? No es una orden de compra: es para entrenar mi criterio.");
+  return L.join("\n");
+}

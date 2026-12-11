@@ -72,7 +72,19 @@ export interface AppState {
   lastRunAt: string | null; // última vez que la app estuvo abierta actualizando
   /** Registro diario (precio medio de cada día) por moneda. */
   daily?: Record<string, import("./daily").DayRec[]>;
+  /** Fotos on-chain (authorities y concentración de holders) por moneda, para ver su evolución. */
+  onchain?: Record<string, OnchainPoint[]>;
+  /** Huella de mercado al añadir cada moneda (para comparar con otras y medir su desenlace). */
+  prints?: Record<string, Fingerprint>;
+  /** Diario de operaciones: nota y errores de cada operación cerrada (clave = moneda|fecha de apertura). */
+  journal?: Record<string, JournalEntry>;
+  /** Cementerio: monedas que murieron, con su huella para avisar si una nueva se parece. */
+  graves?: Record<string, import("./library").Grave>;
 }
+
+export interface OnchainPoint { at: number; top10Pct: number; top1Pct: number; mintRevoked: boolean; freezeRevoked: boolean }
+export interface Fingerprint { at: number; mc: number | null; liqPct: number | null; volLiq: number | null; ageMin: number | null; buyRatio: number | null; h1: number | null; phase: string }
+export interface JournalEntry { note: string; tags: string[] }
 
 export function emptyState(now = new Date()): AppState {
   return {
