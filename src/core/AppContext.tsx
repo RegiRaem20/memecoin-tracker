@@ -6,6 +6,7 @@ import type { MarketData } from "../../supabase/functions/_shared/types.ts";
 import { openOrders, paperPortfolio, processOrders } from "./engine";
 import { fetchCandlesSol } from "./gecko";
 import { daysFromCandles, fetchDailyUsd, mergeDays } from "./daily";
+import { deathMeter, fingerprint } from "./library";
 import { addLivePoint, mergeRecovered, pointFromMarket } from "./history";
 import { loadState, saveState } from "./storage";
 import type { AppState, Point, Token } from "./types";
@@ -101,6 +102,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!next.tokens[mint]) continue;
         next.tokens[mint] = withMarket(next.tokens[mint], m);
         next.history[mint] = addLivePoint(next.history[mint] ?? [], pointFromMarket(now, m));
+        if (!next.prints?.[mint]) next.prints = { ...(next.prints ?? {}), [mint]: fingerprint(next.tokens[mint], m, now) };
+        // Medidor de muerte: si muere, va al cementerio con su huella.
+        const tk = next.tokens[mint];
+        if (!next.graves?.[mint] && now - new Date(tk.addedAt).getTime() > 3600_000) {
+          const d = deathMeter(m, next.history[mint], next.daily?.[mint] ?? [], next.onchain?.[mint] ?? []);
+          if (d.level === "muerta") {
+            const pts = next.history[mint];
+            next.graves = { ...(next.graves ?? {}), [mint]: {
+              mint, symbol: tk.symbol, name: tk.name, imageUrl: tk.imageUrl ?? null, diedAt: now, reasons: d.reasons,
+              print: next.prints?.[mint] ?? null, peakMc: Math.max(0, ...pts.map((p) => p[3] ?? 0)) || null, lastMc: m.marketCapUsd, addedAt: tk.addedAt,
+            } };
+          }
+        }
         if (m.priceSol) {
           const p = m.priceSol;
           [next] = processOrders(next, mint, [{ at: now, open: p, high: p, low: p, close: p }], m, false);
@@ -192,6 +206,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         ...s,
         tokens: { ...s.tokens, [mint]: { ...withMarket(base, m), active: true } },
         history: { ...s.history, [mint]: addLivePoint(s.history[mint] ?? [], pointFromMarket(now, m)) },
+        prints: s.prints?.[mint] ? s.prints : { ...(s.prints ?? {}), [mint]: fingerprint(withMarket(base, m), m, now) },
       };
     });
   }, [update]);

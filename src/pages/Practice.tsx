@@ -7,6 +7,7 @@ import type { Order } from "../core/types";
 import { entryInfo, livePnl, quote } from "../core/live";
 import OrderRow from "../ui/OrderRow";
 import TokenAvatar from "../ui/TokenAvatar";
+import Performance from "../ui/Performance";
 import { ago, pct, shortAddr, sol, usd } from "../lib/format";
 import { AnimatedNumber } from "../ui/Animated";
 
@@ -102,6 +103,8 @@ export default function Practice() {
       {m.avgSizePct != null && m.avgSizePct > 15 && (
         <p className="error small">Tu tamaño medio supera el 10–15% del saldo que recomienda el vault (X2).</p>
       )}
+
+      <Performance trades={p.trades} start={state.paper.startingSol} />
 
       <h2>Historial</h2>
       {fills.length === 0 ? <p className="muted">Sin operaciones todavía.</p> : (

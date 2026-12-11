@@ -4,6 +4,8 @@
 import type { MarketData } from "../../supabase/functions/_shared/types.ts";
 import type { Candle } from "./gecko";
 import type { Token } from "./types";
+import type { OnchainSnapshot } from "./solana";
+import type { PoolStats } from "./pool";
 
 export type CheckStatus = "pasa" | "aviso" | "falla" | "bonus" | "sin_dato";
 
@@ -18,7 +20,7 @@ export interface CheckItem {
 }
 
 export interface CheckResult {
-  score: number; // 0–100 (máximo 80 mientras falten datos on-chain)
+  score: number; // 0–100 (máx. 80 sin datos on-chain, 95 con ellos)
   verdict: "descartar" | "riesgo_alto" | "precaucion" | "aceptable";
   items: CheckItem[];
   measured: number;
@@ -40,7 +42,7 @@ const ONCHAIN: [string, string][] = [
   ["R10", "Tendencia del % de bundle"],
 ];
 
-export function checkToken(t: Token, m: MarketData | undefined | null, candles: Candle[] | null, now = Date.now()): CheckResult {
+export function checkToken(t: Token, m: MarketData | undefined | null, candles: Candle[] | null, now = Date.now(), oc: OnchainSnapshot | null = null, pool: PoolStats | null = null): CheckResult {
   const items: CheckItem[] = [];
   const add = (x: CheckItem) => items.push(x);
 
@@ -50,7 +52,7 @@ export function checkToken(t: Token, m: MarketData | undefined | null, candles: 
     : { rule: "R01", title: "Protocolo de lanzamiento", status: "falla", detail: "No se lanzó en Pump.fun ni en Bonk.", points: 100, veto: true });
 
   if (!m) {
-    for (const [rule, title] of ONCHAIN) add({ rule, title, status: "sin_dato", detail: "Necesita datos on-chain (modo con registro).", points: 0 });
+    onchainItems(items, oc, null);
     return finish(items, false);
   }
   const mc = m.marketCapUsd, liq = m.liquidityUsd, vol = m.volume24hUsd;
@@ -154,17 +156,56 @@ export function checkToken(t: Token, m: MarketData | undefined | null, candles: 
     if (x.boosts) add({ rule: "—", title: "Promoción pagada", status: "aviso", detail: `Tiene ${x.boosts} boosts pagados en DexScreener: el bombo puede ser comprado.`, points: 3 });
   }
 
-  for (const [rule, title] of ONCHAIN) add({ rule, title, status: "sin_dato", detail: "Necesita datos on-chain (modo con registro).", points: 0 });
+  // Compradores frente a vendedores (GeckoTerminal)
+  const p1 = pool?.tx.h1;
+  if (p1 && p1.buyers + p1.sellers >= 10) {
+    const r = p1.buyers / Math.max(1, p1.sellers);
+    add(r < 0.6
+      ? { rule: "—", title: "Compradores frente a vendedores (1 h)", status: "aviso", detail: `${p1.sellers} wallets vendiendo y solo ${p1.buyers} comprando en la última hora.`, points: 8 }
+      : { rule: "—", title: "Compradores frente a vendedores (1 h)", status: "pasa", detail: `${p1.buyers} wallets comprando y ${p1.sellers} vendiendo en la última hora.`, points: 0 });
+    const tx = p1.buys + p1.sells, traders = p1.buyers + p1.sellers;
+    if (traders > 0 && tx / traders > 8) add({ rule: "R42", title: "Operaciones por wallet", status: "aviso", detail: `${(tx / traders).toLocaleString("es-ES", { maximumFractionDigits: 1 })} operaciones por wallet en 1 h: pocas wallets generan mucho volumen (posible wash trading).`, points: 10 });
+  }
+
+  onchainItems(items, oc, m);
   return finish(items, !!candles);
+}
+
+function onchainItems(items: CheckItem[], oc: OnchainSnapshot | null, m: MarketData | null | undefined) {
+  const add = (x: CheckItem) => items.push(x);
+  const pumpswap = m?.allDexIds.includes("pumpswap") ?? false;
+  if (!oc) {
+    for (const [rule, title] of ONCHAIN) add({ rule, title, status: "sin_dato", detail: "Pulsa «Checkear» en la ficha: se lee de la blockchain (RPC pública).", points: 0 });
+    return;
+  }
+  add(oc.mintAuthority
+    ? { rule: "R02", title: "Mint authority revocada", status: "falla", detail: "El creador aún puede emitir más tokens.", points: 100, veto: true }
+    : { rule: "R02", title: "Mint authority revocada", status: "pasa", detail: "Nadie puede crear más tokens.", points: 0 });
+  add(oc.freezeAuthority
+    ? { rule: "R03", title: "Freeze authority revocada", status: "falla", detail: "El creador puede congelar tu saldo (no podrías vender).", points: 100, veto: true }
+    : { rule: "R03", title: "Freeze authority revocada", status: "pasa", detail: "Nadie puede congelar cuentas.", points: 0 });
+  add(pumpswap
+    ? { rule: "R04", title: "Liquidez quemada o bloqueada", status: "pasa", detail: "Migrada a PumpSwap: la liquidez de la migración se quema por diseño.", points: 0 }
+    : { rule: "R04", title: "Liquidez quemada o bloqueada", status: "sin_dato", detail: m?.allDexIds.some((d) => d.includes("pump")) ? "Aún en la curva: no hay LP que quemar." : "No se puede comprobar en este DEX sin registro.", points: 0 });
+  add(oc.top10Pct > 50
+    ? { rule: "R36", title: "Top 10 holders ≤ 50%", status: "falla", detail: `Los 10 mayores holders (sin la liquidez) tienen el ${pc(oc.top10Pct)} del supply.`, points: oc.top10Pct > 80 ? 35 : 20 }
+    : oc.top10Pct > 30
+      ? { rule: "R36", title: "Top 10 holders ≤ 50%", status: "aviso", detail: `Top 10 con el ${pc(oc.top10Pct)} del supply: concentración media.`, points: 6 }
+      : { rule: "R36", title: "Top 10 holders ≤ 50%", status: "pasa", detail: `Top 10 con el ${pc(oc.top10Pct)} del supply.`, points: 0 });
+  add(oc.top1Pct > 5
+    ? { rule: "R48", title: "Ningún holder > 3–5%", status: "aviso", detail: `La mayor wallet tiene el ${pc(oc.top1Pct)} del supply.`, points: oc.top1Pct > 10 ? 15 : 8 }
+    : { rule: "R48", title: "Ningún holder > 3–5%", status: "pasa", detail: `La mayor wallet tiene el ${pc(oc.top1Pct)}.`, points: 0 });
+  add({ rule: "R37", title: "Dev holdings", status: "sin_dato", detail: "Saber qué wallet es la del dev necesita un indexador de pago.", points: 0 });
+  add({ rule: "R10", title: "Bundles", status: "sin_dato", detail: "Detectar bundles necesita el historial de transacciones del lanzamiento.", points: 0 });
 }
 
 function finish(items: CheckItem[], candlesUsed: boolean): CheckResult {
   const veto = items.some((i) => i.veto && i.status === "falla");
   const minus = items.filter((i) => i.status === "falla" || i.status === "aviso").reduce((a, i) => a + i.points, 0);
   const plus = items.filter((i) => i.status === "bonus").reduce((a, i) => a + i.points, 0);
-  const measured0 = items.filter((i) => i.status === "sin_dato").length;
-  // Sin datos on-chain no damos más de 80: una nota perfecta daría una falsa seguridad.
-  const cap = measured0 > 0 ? 80 : 100;
+  // Sin datos on-chain no damos más de 80; con authorities y holders, hasta 95 (dev y bundles siguen sin medirse).
+  const hasOnchain = items.some((i) => i.rule === "R02" && i.status !== "sin_dato");
+  const cap = hasOnchain ? 95 : 80;
   const score = veto ? 0 : Math.max(0, Math.min(cap, Math.round(100 - minus + plus)));
   const measured = items.filter((i) => i.status !== "sin_dato").length;
   return {
