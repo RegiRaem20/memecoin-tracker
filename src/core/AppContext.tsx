@@ -1,6 +1,7 @@
 import { snapCheck } from "./calibrate";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { fetchMarket, fetchMarkets } from "../../supabase/functions/_shared/dexscreener.ts";
+import { fetchMarket as fetchMarketRaw, fetchMarkets as fetchMarketsRaw } from "../../supabase/functions/_shared/dexscreener.ts";
+import { fetcherFor } from "./net";
 import { detectPhase, detectProtocol } from "../../supabase/functions/_shared/protocol.ts";
 import { isSolanaAddress } from "../../supabase/functions/_shared/base58.ts";
 import type { MarketData } from "../../supabase/functions/_shared/types.ts";
@@ -9,8 +10,13 @@ import { fetchCandlesSol } from "./gecko";
 import { daysFromCandles, fetchDailyUsd, mergeDays } from "./daily";
 import { deathMeter, fingerprint } from "./library";
 import { addLivePoint, mergeRecovered, pointFromMarket } from "./history";
-import { loadState, saveState } from "./storage";
+import { isWriteBlocked, loadStateSafe, parseState, saveState, serialize, unblockWrites } from "./storage";
+import { askPersistence, BACKUP_EVERY_MS, getBackup, listBackups, saveBackup } from "./backup";
 import type { AppState, Point, Token } from "./types";
+
+const dexFetch = fetcherFor("dexscreener", { retries: 1, timeoutMs: 10_000 });
+const fetchMarkets = (mints: string[]) => fetchMarketsRaw(mints, dexFetch);
+const fetchMarket = (mint: string) => fetchMarketRaw(mint, dexFetch);
 
 const REFRESH_MS = 15_000; // DexScreener permite ~300 llamadas/min; una cada 15 s es de sobra
 const CATCH_UP_AFTER_MS = 3 * 60_000;
@@ -38,6 +44,17 @@ interface Ctx {
   refresh: () => Promise<Map<string, MarketData>>;
   /** Descarga las velas diarias de una moneda y actualiza su registro diario. */
   syncDaily: (mint: string, force?: boolean) => Promise<void>;
+  /** Texto guardado que no se pudo leer al abrir (null si todo fue bien). Mientras exista, no se guarda nada. */
+  damaged: string | null;
+  /** Decide qué hacer con los datos dañados: empezar de cero (quedan en una copia de rescate). */
+  discardDamaged: () => void;
+  /** Sustituye los datos por una copia (guarda antes una copia de lo que había). */
+  replaceState: (s: AppState) => Promise<void>;
+  restoreBackup: (at: number) => Promise<void>;
+  /** true = esta pestaña es la que trabaja; false = la app está abierta en otra pestaña. */
+  leader: boolean | null;
+  isLeader: () => boolean;
+  takeOver: () => void;
 }
 
 const AppCtx = createContext<Ctx | null>(null);
@@ -68,7 +85,13 @@ function withMarket(t: Token, m: MarketData): Token {
 }
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<AppState>(() => loadState());
+  const [initial] = useState(() => loadStateSafe());
+  const [state, setState] = useState<AppState>(initial.state);
+  const [damaged, setDamaged] = useState<string | null>(initial.damaged);
+  const [leader, setLeader] = useState<boolean | null>(typeof navigator !== "undefined" && navigator.locks ? null : true);
+  const leaderRef = useRef(leader);
+  leaderRef.current = leader;
+  const lastBackup = useRef<number>(Date.now()); // se ajusta al leer las copias existentes
   const [markets, setMarkets] = useState<Map<string, MarketData>>(new Map());
   const [lastRefresh, setLastRefresh] = useState<number | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -80,11 +103,76 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const update = useCallback((fn: (s: AppState) => AppState) => {
     setState((prev) => {
       const next = fn(prev);
-      setStorageError(saveState(next));
+      // Solo guarda la pestaña que trabaja: dos pestañas guardando a la vez se pisarían.
+      if (leaderRef.current) setStorageError(saveState(next));
       stateRef.current = next;
       return next;
     });
   }, []);
+
+  // Copia automática cada hora (en IndexedDB), solo desde la pestaña que trabaja.
+  useEffect(() => {
+    if (!leader) return;
+    const tick = async () => {
+      if (isWriteBlocked() || Date.now() - lastBackup.current < BACKUP_EVERY_MS) return;
+      const s = stateRef.current;
+      if (!Object.keys(s.tokens).length && !s.paper.fills.length) return;
+      lastBackup.current = Date.now();
+      await saveBackup(serialize(s), "auto", Object.keys(s.tokens).length).catch(() => undefined);
+    };
+    listBackups()
+      .then((l) => { lastBackup.current = l.find((b) => b.reason === "auto")?.at ?? 0; })
+      .catch(() => { lastBackup.current = 0; })
+      .then(tick);
+    const t = setInterval(tick, 5 * 60_000);
+    return () => clearInterval(t);
+  }, [leader]);
+
+  // Al abrir: pedir al navegador que no borre los datos y, si estaban dañados, guardarlos aparte.
+  useEffect(() => {
+    askPersistence();
+    if (initial.damaged) saveBackup(initial.damaged, "rescate", 0).catch(() => undefined);
+  }, [initial]);
+
+  // Una sola pestaña trabajando a la vez (Web Locks). Las demás muestran un aviso.
+  const releaseLock = useRef<(() => void) | null>(null);
+  const acquire = useCallback((steal: boolean) => {
+    if (!navigator.locks) return;
+    navigator.locks.request("memecoin-tracker-pestana", steal ? { steal: true } : { ifAvailable: true }, async (lock) => {
+      if (!lock) { setLeader(false); return; }
+      // Al pasar a ser la pestaña que trabaja, leer lo último que guardó la otra.
+      const fresh = loadStateSafe();
+      if (!fresh.damaged) { stateRef.current = fresh.state; setState(fresh.state); }
+      setLeader(true);
+      await new Promise<void>((r) => { releaseLock.current = r; });
+    }).catch(() => setLeader(false)); // otra pestaña tomó el control
+  }, []);
+  useEffect(() => {
+    acquire(false);
+    return () => { releaseLock.current?.(); releaseLock.current = null; };
+  }, [acquire]);
+  const takeOver = useCallback(() => acquire(true), [acquire]);
+
+  const discardDamaged = useCallback(() => {
+    unblockWrites();
+    setDamaged(null);
+    update((s) => s);
+  }, [update]);
+
+  const replaceState = useCallback(async (s: AppState) => {
+    const cur = stateRef.current;
+    if (!isWriteBlocked()) await saveBackup(serialize(cur), "antes-de-restaurar", Object.keys(cur.tokens).length).catch(() => undefined);
+    unblockWrites();
+    setDamaged(null);
+    update(() => s);
+  }, [update]);
+
+  const restoreBackup = useCallback(async (at: number) => {
+    const json = await getBackup(at);
+    const s = json ? parseState(json) : null;
+    if (!s) throw new Error("Esa copia no se puede leer.");
+    await replaceState(s);
+  }, [replaceState]);
 
   /** Precio en vivo de todo lo vigilado (DexScreener, una llamada por cada 30 monedas). */
   const refresh = useCallback(async () => {
@@ -165,6 +253,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [update]);
 
   useEffect(() => {
+    if (!leader) return;
     const last = previousVisit.current;
     (async () => {
       if (last && Date.now() - last > CATCH_UP_AFTER_MS) await runCatchUp(last);
@@ -174,7 +263,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (document.visibilityState === "visible") refresh().catch(() => undefined);
     }, REFRESH_MS);
     return () => clearInterval(timer);
-  }, [refresh, runCatchUp]);
+  }, [refresh, runCatchUp, leader]);
 
   const dailySynced = useRef(new Map<string, number>());
   const syncDaily = useCallback(async (mint: string, force = false) => {
@@ -215,7 +304,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [update]);
 
   return (
-    <AppCtx.Provider value={{ state, markets, lastRefresh, previousVisit: previousVisit.current, catchUp, storageError, update, getState: () => stateRef.current, addToken, refresh, syncDaily }}>
+    <AppCtx.Provider value={{ state, markets, lastRefresh, previousVisit: previousVisit.current, catchUp, storageError, update, getState: () => stateRef.current, addToken, refresh, syncDaily,
+      damaged, discardDamaged, replaceState, restoreBackup, leader, isLeader: () => !!leaderRef.current, takeOver }}>
       {children}
     </AppCtx.Provider>
   );

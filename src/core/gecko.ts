@@ -1,7 +1,10 @@
 // Velas históricas de GeckoTerminal (sin clave, desde tu navegador: ~5 llamadas por minuto).
 // Sirven para recuperar lo que hizo el precio mientras la app estaba cerrada.
 
+import { netFetch } from "./net";
+
 // Todas las llamadas a GeckoTerminal pasan por esta cola: una cada 2,5 s como mínimo (límite gratis).
+// Si aun así responde 429, espera 20 s y reintenta (hasta 2 veces); el estado se ve arriba.
 let chain: Promise<unknown> = Promise.resolve();
 let lastCall = 0;
 export function geckoFetch(url: string): Promise<Response> {
@@ -9,7 +12,8 @@ export function geckoFetch(url: string): Promise<Response> {
     const wait = lastCall + 2500 - Date.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     lastCall = Date.now();
-    return fetch(url, { headers: { accept: "application/json" } });
+    return netFetch(url, { headers: { accept: "application/json" } }, { source: "gecko", retries: 2, rateLimitWaitMs: 20_000 })
+      .finally(() => { lastCall = Date.now(); });
   });
   chain = run.catch(() => undefined);
   return run;

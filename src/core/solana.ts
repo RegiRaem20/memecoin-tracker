@@ -14,6 +14,8 @@ export function rpcList(): string[] {
 export const getOwnRpc = () => localStorage.getItem(RPC_KEY) ?? "";
 export const setOwnRpc = (url: string) => (url.trim() ? localStorage.setItem(RPC_KEY, url.trim()) : localStorage.removeItem(RPC_KEY));
 
+import { netFetch, report } from "./net";
+
 let preferred = 0;
 // deno-lint-ignore no-explicit-any
 export async function rpc<T = any>(method: string, params: unknown[]): Promise<T> {
@@ -22,10 +24,10 @@ export async function rpc<T = any>(method: string, params: unknown[]): Promise<T
   for (let k = 0; k < list.length; k++) {
     const url = list[(preferred + k) % list.length];
     try {
-      const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
-      if (!res.ok) throw new Error(`${new URL(url).host} respondió ${res.status}`);
+      // Sin reintentos en la misma RPC: si falla se prueba la siguiente de la lista.
+      const res = await netFetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }, { source: "rpc", retries: 0, timeoutMs: 12_000 });
       const body = await res.json();
-      if (body.error) throw new Error(`${new URL(url).host}: ${body.error.message ?? "error"}`);
+      if (body.error) { report("rpc", false, `${new URL(url).host}: ${body.error.message ?? "error"}`); throw new Error(`${new URL(url).host}: ${body.error.message ?? "error"}`); }
       preferred = (preferred + k) % list.length;
       return body.result as T;
     } catch (e) {

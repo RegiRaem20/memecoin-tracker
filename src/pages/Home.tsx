@@ -12,7 +12,8 @@ import Sparkline from "../ui/Sparkline";
 import { ListDots, listsOf } from "../ui/Lists";
 import { DEFAULT_PREFS } from "../core/alerts";
 import { athOf } from "../core/ath";
-import { exportState, importState, storageUsedKb } from "../core/storage";
+import { exportState, importState, lastExportAt, markExported, storageUsedKb } from "../core/storage";
+import { BackupList, downloadBackup } from "../ui/DataGuard";
 import { ago, price, PROTOCOL_LABEL, shortAddr, signedPct, usd } from "../lib/format";
 
 type SortKey = "nombre" | "mc" | "liq" | "vol" | "m5" | "h1" | "h6" | "h24" | "visita" | "edad" | "fiab" | "anadida" | "precio" | "txns" | "volw" | "presion" | "muerte" | "ath";
@@ -30,7 +31,7 @@ const heat = (v: number | null | undefined) => {
 const SORT_KEY = "memecoin-tracker-orden";
 
 export default function Home() {
-  const { state, markets, addToken, update, previousVisit, catchUp } = useApp();
+  const { state, markets, addToken, update, previousVisit, catchUp, replaceState } = useApp();
   const [mint, setMint] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -80,18 +81,17 @@ export default function Home() {
     }
   }
 
+  const [, rerender] = useState(0);
   function download() {
-    const blob = new Blob([exportState(state)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `memecoin-tracker-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
+    downloadBackup(exportState(state));
+    markExported();
+    rerender((x) => x + 1);
   }
 
   async function restore(file: File) {
     try {
       const s = importState(await file.text());
-      if (confirm("Esto sustituye todo lo guardado en este navegador por la copia. ¿Seguir?")) update(() => s);
+      if (confirm("Esto sustituye todo lo guardado en este navegador por la copia (lo de ahora se guarda antes en una copia automática). ¿Seguir?")) await replaceState(s);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -308,14 +308,19 @@ export default function Home() {
 
       <h2>Copia de seguridad</h2>
       <p className="muted small">
-        Tus monedas, el historial y la práctica se guardan solo en este navegador ({storageUsedKb()} KB). Si borras los datos del navegador se pierden:
-        descarga una copia de vez en cuando. La copia también sirve para pasar tus datos a otro dispositivo.
+        Tus monedas, el historial y la práctica se guardan solo en este navegador ({storageUsedKb()} KB). La app hace una copia automática cada hora
+        (también en este navegador). Si borras los datos del navegador se pierden todas: descarga una copia de vez en cuando. La copia descargada también sirve
+        para pasar tus datos a otro dispositivo. Última descargada: <b>{lastExportAt() ? new Date(lastExportAt()!).toLocaleDateString("es-ES") : "nunca"}</b>.
       </p>
       <div className="row">
         <button className="secondary" onClick={download}>Descargar copia</button>
         <button className="secondary" onClick={() => fileRef.current?.click()}>Restaurar copia</button>
         <input ref={fileRef} type="file" accept="application/json" hidden onChange={(e) => e.target.files?.[0] && restore(e.target.files[0])} />
       </div>
+      <details className="card backups">
+        <summary>Copias automáticas</summary>
+        <BackupList />
+      </details>
 
       <h2>Ajustes</h2>
       <div className="card stack">

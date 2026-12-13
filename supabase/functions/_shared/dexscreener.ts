@@ -8,17 +8,24 @@ const SOL_SYMBOLS = new Set(["SOL", "WSOL"]);
 const num = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && v !== "" && Number.isFinite(Number(v)) ? Number(v) : null;
 
-/** Elige el par con más liquidez y lo convierte a nuestro formato. */
+const isSolQuoted = (p: Pair) => SOL_SYMBOLS.has(String(p?.quoteToken?.symbol ?? "").toUpperCase());
+
+/**
+ * Elige el par principal y lo convierte a nuestro formato: el de más liquidez entre los que
+ * cotizan contra SOL (la práctica y las velas trabajan en SOL). Solo si no hay ninguno contra SOL
+ * se usa el de más liquidez de cualquier tipo.
+ */
 export function parsePairs(pairs: Pair[]): MarketData | null {
   if (!Array.isArray(pairs) || pairs.length === 0) return null;
-  const sorted = [...pairs].sort((a, b) => (num(b?.liquidity?.usd) ?? 0) - (num(a?.liquidity?.usd) ?? 0));
-  const p = sorted[0];
+  const byLiq = (a: Pair, b: Pair) => (num(b?.liquidity?.usd) ?? 0) - (num(a?.liquidity?.usd) ?? 0);
+  const sol = pairs.filter(isSolQuoted).sort(byLiq);
+  const p = sol[0] ?? [...pairs].sort(byLiq)[0];
   return {
     pairAddress: String(p.pairAddress ?? ""),
     dexId: String(p.dexId ?? ""),
     allDexIds: [...new Set(pairs.map((x) => String(x?.dexId ?? "")).filter(Boolean))],
     priceUsd: num(p.priceUsd),
-    priceSol: SOL_SYMBOLS.has(String(p?.quoteToken?.symbol ?? "").toUpperCase()) ? num(p.priceNative) : null,
+    priceSol: isSolQuoted(p) ? num(p.priceNative) : null,
     marketCapUsd: num(p.marketCap) ?? num(p.fdv),
     liquidityUsd: num(p?.liquidity?.usd),
     volume24hUsd: num(p?.volume?.h24),
@@ -47,8 +54,8 @@ export function parsePairs(pairs: Pair[]): MarketData | null {
   };
 }
 
-export async function fetchMarket(mint: string): Promise<MarketData | null> {
-  const res = await fetch(`https://api.dexscreener.com/token-pairs/v1/solana/${mint}`);
+export async function fetchMarket(mint: string, fetchImpl: typeof fetch = fetch): Promise<MarketData | null> {
+  const res = await fetchImpl(`https://api.dexscreener.com/token-pairs/v1/solana/${mint}`);
   if (!res.ok) throw new Error(`DexScreener respondió ${res.status}`);
   return parsePairs(await res.json());
 }
@@ -57,11 +64,11 @@ export async function fetchMarket(mint: string): Promise<MarketData | null> {
  * Datos de mercado de varias monedas en una sola llamada (hasta 30 direcciones).
  * Gratis: no gasta créditos de Helius.
  */
-export async function fetchMarkets(mints: string[]): Promise<Map<string, MarketData>> {
+export async function fetchMarkets(mints: string[], fetchImpl: typeof fetch = fetch): Promise<Map<string, MarketData>> {
   const out = new Map<string, MarketData>();
   for (let i = 0; i < mints.length; i += 30) {
     const chunk = mints.slice(i, i + 30);
-    const res = await fetch(`https://api.dexscreener.com/tokens/v1/solana/${chunk.join(",")}`);
+    const res = await fetchImpl(`https://api.dexscreener.com/tokens/v1/solana/${chunk.join(",")}`);
     if (!res.ok) throw new Error(`DexScreener respondió ${res.status}`);
     const pairs: Pair[] = await res.json();
     for (const [mint, list] of groupByBaseToken(pairs)) {

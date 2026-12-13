@@ -35,12 +35,12 @@ export function hitsByWallet(hits: WalletHit[]) {
  * de tus monedas activas y apunta las de wallets seguidas. Solo funciona si sigues alguna wallet.
  */
 export function useWalletWatch() {
-  const { getState, update } = useApp();
+  const { getState, update, isLeader } = useApp();
   useEffect(() => {
     let alive = true;
     const run = async () => {
       const s = getState();
-      if (!Object.keys(s.wallets ?? {}).length || document.visibilityState !== "visible") return;
+      if (!isLeader() || !Object.keys(s.wallets ?? {}).length || document.visibilityState !== "visible") return;
       for (const t of Object.values(s.tokens)) {
         if (!alive) return;
         if (!t.active || !t.pairAddress) continue;
