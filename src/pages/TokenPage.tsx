@@ -27,6 +27,9 @@ import { ListPicker } from "../ui/Lists";
 import EntryPanel from "../ui/EntryPanel";
 import { suggestEntry } from "../core/entry";
 import { estimateFees } from "../core/fees";
+import { athOf } from "../core/ath";
+import ClaudePanel from "../ui/ClaudePanel";
+import NarrativeChips from "../ui/NarrativeChips";
 import { deathMeter } from "../core/library";
 import { whaleThreshold } from "../core/trades";
 import { useMemo } from "react";
@@ -57,6 +60,7 @@ export default function TokenPage() {
   const similar = print ? findSimilar(state, mint, print, state.graves ?? {}) : [];
   const days = mergeDays(daysFromHistory(history), state.daily?.[mint] ?? []);
   const fees = estimateFees(m, days, q.usdPerSol);
+  const ath = athOf(state, mint, m, bars.bars.length ? [{ mc: Math.max(...bars.bars.map((b) => b.h)), at: Date.now() }] : []);
   const liveCheck = m ? checkToken(t, m, null, Date.now(), extras.onchain, extras.pool, extras.trades, fees) : null;
   const plan = suggestEntry(bars.bars, q.mcUsd, liveCheck, deathMeter(m, history, state.daily?.[mint] ?? [], state.onchain?.[mint] ?? []));
   const planLevels = plan.zoneLow != null && plan.stance !== "no_entrar" ? [
@@ -135,6 +139,7 @@ export default function TokenPage() {
               <a href={`https://dexscreener.com/solana/${t.pairAddress ?? mint}`} target="_blank" rel="noreferrer">DexScreener</a> ·{" "}
               <span className="tag">{PROTOCOL_LABEL[t.protocol]}</span> <span className="tag">{PHASE_LABEL[t.phase]}</span>
             </p>
+            <NarrativeChips mint={mint} />
             <div className="links">
               {t.protocol === "pumpfun" && <a className="lnk pump" href={`https://pump.fun/coin/${mint}`} target="_blank" rel="noreferrer">pump.fun · comentarios</a>}
               {t.protocol === "bonk" && <a className="lnk pump" href={`https://letsbonk.fun/token/${mint}`} target="_blank" rel="noreferrer">letsbonk.fun</a>}
@@ -165,6 +170,16 @@ export default function TokenPage() {
           <span className="eyebrow">Precio</span>
           <AnimatedNumber value={q.priceUsd} format={price} className="ticker-mid" />
         </div>
+        {ath && (
+          <div className="ath-box">
+            <span className="eyebrow">ATH (máximo histórico)</span>
+            <span className="ticker-mid">{usd(ath.mc)}</span>
+            <span className="ath-sub">
+              {ath.fromPct != null && ath.fromPct > -1 ? <b className="up">🔥 En máximos</b> : <><b className="down">{ath.fromPct?.toLocaleString("es-ES", { maximumFractionDigits: 1 })}%</b> · {ath.x?.toLocaleString("es-ES", { maximumFractionDigits: 1 })}x para volver</>}
+              {ath.at && ath.fromPct != null && ath.fromPct <= -1 ? ` · ${new Date(ath.at).toLocaleDateString("es-ES", { day: "2-digit", month: "short" })}` : ""}
+            </span>
+          </div>
+        )}
         <div className="pills">
           <ChangePill label="5m" value={m?.change?.m5} />
           <ChangePill label="1h" value={m?.change?.h1} />
@@ -206,6 +221,16 @@ export default function TokenPage() {
       <TradesFeed mint={mint} trades={extras.trades} error={extras.tradesError} supply={supply} />
 
       <TaPanel bars={bars.bars} tf={bars.tf} mcNow={q.mcUsd} />
+
+      {q.mcPerSol && (
+        <ClaudePanel mint={mint} pool={t.pairAddress} base={{
+          symbol: t.symbol ?? shortAddr(mint), name: t.name, mint, phase: PHASE_LABEL[t.phase], protocol: PROTOCOL_LABEL[t.protocol],
+          ageH: t.pairCreatedAt ? (Date.now() - t.pairCreatedAt) / 3600_000 : null,
+          mcNow: q.mcUsd, liq: q.liquidityUsd, vol24: m?.volume24hUsd ?? null, change: m?.change, mcPerSol: q.mcPerSol,
+          days, ath, check: liveCheck, plan, trades: extras.trades, fees,
+          position: pnl ? { entryMc: entry?.avgMc ?? pnl.entryMc ?? null, pnlPct: pnl.pnlPct ?? null } : null,
+        }} />
+      )}
 
       <MarketPanel m={m} pool={extras.pool} bars={bars.bars} tf={bars.tf} days={days} mcNow={q.mcUsd} fees={fees} />
 

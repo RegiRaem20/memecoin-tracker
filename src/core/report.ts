@@ -9,6 +9,8 @@ import { deathMeter, OUTCOME_TEXT, outcome, type Similar } from "./library";
 import type { PoolStats } from "./pool";
 import type { OnchainSnapshot } from "./solana";
 import type { AppState } from "./types";
+import { athOf } from "./ath";
+import { narrativesOf } from "./narratives";
 
 const n = (x: number | null | undefined, d = 1) => (x == null ? "—" : x.toLocaleString("es-ES", { maximumFractionDigits: d }));
 const usd = (x: number | null | undefined) => (x == null ? "—" : `${n(x, 0)} $`);
@@ -21,7 +23,11 @@ export function buildReport(s: AppState, mint: string, m: MarketData | undefined
   L.push(`# Informe de ${t?.symbol ?? mint} (${t?.name ?? ""})`, "");
   L.push(`Generado: ${new Date().toLocaleString("es-ES")}. Contrato: ${mint}. Par: ${t?.pairAddress ?? "—"}.`);
   L.push(`Protocolo: ${t?.protocol}. Fase: ${t?.phase}. Edad del par: ${t?.pairCreatedAt ? n((Date.now() - t.pairCreatedAt) / 3600_000) + " h" : "—"}.`, "");
+  const ath = athOf(s, mint, m);
+  const narr = narrativesOf(s, mint);
+  if (narr.length) L.push(`Narrativa: ${narr.join(", ")}.`, "");
   L.push("## Mercado (DexScreener)");
+  if (ath) L.push(`- ATH de MC: ${usd(ath.mc)} (${n(ath.fromPct)}% desde el ATH)`);
   L.push(`- Market cap: ${usd(m?.marketCapUsd)} · Precio: ${m?.priceUsd ?? "—"} $ · Liquidez: ${usd(m?.liquidityUsd)} · Volumen 24 h: ${usd(m?.volume24hUsd)}`);
   L.push(`- Cambio: 5m ${n(m?.change?.m5)}% · 1h ${n(m?.change?.h1)}% · 6h ${n(m?.change?.h6)}% · 24h ${n(m?.change?.h24)}%`);
   L.push(`- Compras/ventas 24 h: ${m?.buys24h ?? "—"}/${m?.sells24h ?? "—"} · 1 h: ${m?.extra?.buysH1 ?? "—"}/${m?.extra?.sellsH1 ?? "—"}`);

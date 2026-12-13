@@ -95,7 +95,13 @@ export interface AppState {
   alertPrefs?: AlertPrefs;
   /** Chequeo rápido guardado al añadir cada moneda, para calibrar las reglas con sus desenlaces. */
   checkSnaps?: Record<string, CheckSnap>;
+  /** Análisis técnicos de Claude pegados por ti, por moneda. */
+  analyses?: Record<string, ClaudeAnalysis[]>;
+  /** Narrativas asignadas a cada moneda. */
+  narratives?: Record<string, string[]>;
 }
+
+export interface ClaudeAnalysis { id: string; at: number; mcAt: number | null; text: string }
 
 export interface CheckSnap { at: number; score: number; verdict: string; flagged: string[]; late: boolean }
 

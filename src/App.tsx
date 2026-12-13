@@ -11,6 +11,7 @@ import Wallets from "./pages/Wallets";
 import Multi from "./pages/Multi";
 import Compare from "./pages/Compare";
 import Replay from "./pages/Replay";
+import Narratives from "./pages/Narratives";
 import { useWalletWatch } from "./core/wallets";
 import Toasts from "./ui/Toasts";
 
@@ -26,6 +27,7 @@ export default function App() {
           <Link to="/diario">Registro diario</Link>
           <Link to="/multi">Multigráfico</Link>
           <Link to="/comparar">Comparar</Link>
+          <Link to="/narrativas">Narrativas</Link>
           <Link to="/wallets">Wallets</Link>
           <Link to="/repeticion">Repetición</Link>
           <Link to="/biblioteca">Biblioteca</Link>
@@ -47,6 +49,7 @@ export default function App() {
           <Route path="/wallets" element={<Wallets />} />
           <Route path="/multi" element={<Multi />} />
           <Route path="/comparar" element={<Compare />} />
+          <Route path="/narrativas" element={<Narratives />} />
           <Route path="/repeticion" element={<Replay />} />
           <Route path="/repeticion/:mint" element={<Replay />} />
         </Routes>
