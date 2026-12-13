@@ -10,9 +10,20 @@ import { getOwnRpc, setOwnRpc } from "../core/solana";
 import { deathMeter } from "../core/library";
 import Sparkline from "../ui/Sparkline";
 import { exportState, importState, storageUsedKb } from "../core/storage";
-import { ago, PROTOCOL_LABEL, shortAddr, signedPct, usd } from "../lib/format";
+import { ago, price, PROTOCOL_LABEL, shortAddr, signedPct, usd } from "../lib/format";
 
-type SortKey = "nombre" | "mc" | "liq" | "vol" | "m5" | "h1" | "h24" | "visita" | "edad" | "fiab" | "anadida";
+type SortKey = "nombre" | "mc" | "liq" | "vol" | "m5" | "h1" | "h6" | "h24" | "visita" | "edad" | "fiab" | "anadida" | "precio" | "txns" | "volw" | "presion" | "muerte";
+type Win = "m5" | "h1" | "h6" | "h24";
+const WIN_LABEL: Record<Win, string> = { m5: "5M", h1: "1H", h6: "6H", h24: "24H" };
+type Col = "precio" | "edad" | "txns" | "volw" | "presion" | "m5" | "h1" | "h6" | "h24" | "liq" | "mc" | "visita" | "fiab" | "muerte";
+const COLS: [Col, string][] = [["precio", "Precio"], ["edad", "Edad"], ["txns", "Txns"], ["volw", "Volumen"], ["presion", "Compras/ventas"], ["m5", "5m"], ["h1", "1h"], ["h6", "6h"], ["h24", "24h"], ["liq", "Liquidez"], ["mc", "MC"], ["visita", "Desde tu visita"], ["fiab", "Fiabilidad"], ["muerte", "Muerte"]];
+const DEFAULT_COLS: Col[] = ["precio", "edad", "txns", "volw", "presion", "m5", "h1", "h6", "h24", "liq", "mc", "fiab"];
+/** Color de calor para un % de cambio (verde o rojo más intenso cuanto mayor). */
+const heat = (v: number | null | undefined) => {
+  if (v == null) return undefined;
+  const a = Math.min(0.45, Math.abs(v) / 200 + 0.04);
+  return { background: v >= 0 ? `rgba(34,197,94,${a})` : `rgba(239,68,68,${a})` };
+};
 const SORT_KEY = "memecoin-tracker-orden";
 
 export default function Home() {
@@ -26,6 +37,12 @@ export default function Home() {
   });
   const [view, setView] = useState<"tarjetas" | "tabla">(() => (localStorage.getItem("memecoin-tracker-vista") as "tabla") ?? "tarjetas");
   useEffect(() => { localStorage.setItem("memecoin-tracker-vista", view); }, [view]);
+  const [win, setWin] = useState<Win>(() => (localStorage.getItem("memecoin-tracker-franja") as Win) ?? "h24");
+  useEffect(() => { localStorage.setItem("memecoin-tracker-franja", win); }, [win]);
+  const [cols, setCols] = useState<Col[]>(() => { try { return JSON.parse(localStorage.getItem("memecoin-tracker-columnas") ?? "") as Col[]; } catch { return DEFAULT_COLS; } });
+  useEffect(() => { localStorage.setItem("memecoin-tracker-columnas", JSON.stringify(cols)); }, [cols]);
+  const [colsOpen, setColsOpen] = useState(false);
+  const show = (c: Col) => cols.includes(c);
   const [rpcUrl, setRpcUrl] = useState(getOwnRpc());
   const [rpcSaved, setRpcSaved] = useState(false);
   const [filter, setFilter] = useState<"todas" | "activas" | "curva" | "migrada">("todas");
@@ -73,12 +90,17 @@ export default function Home() {
       const mcNow = m?.marketCapUsd ?? lastKnown(h, 3);
       const change = then?.[3] && mcNow ? ((mcNow - then[3]) / then[3]) * 100 : null;
       const check = m ? checkToken(t, m, null) : null;
+      const bw = m?.extra?.byWindow?.[win];
+      const txns = bw?.buys != null && bw?.sells != null ? bw.buys + bw.sells : win === "h24" && m?.buys24h != null && m?.sells24h != null ? m.buys24h + m.sells24h : null;
+      const presion = bw?.buys != null && txns ? (bw.buys / txns) * 100 : null;
+      const death = deathMeter(m, h, state.daily?.[t.mint] ?? []);
       const v: Record<SortKey, number | string | null> = {
         nombre: (t.symbol ?? t.mint).toLowerCase(), mc: mcNow, liq: m?.liquidityUsd ?? lastKnown(h, 4), vol: m?.volume24hUsd ?? lastKnown(h, 5),
         m5: m?.change?.m5 ?? null, h1: m?.change?.h1 ?? null, h24: m?.change?.h24 ?? null, visita: change,
         edad: t.pairCreatedAt ? Date.now() - t.pairCreatedAt : null, fiab: check?.score ?? null, anadida: t.addedAt,
+        precio: m?.priceUsd ?? null, h6: m?.change?.h6 ?? null, txns, volw: bw?.vol ?? (win === "h24" ? m?.volume24hUsd ?? null : null), presion, muerte: death.score,
       };
-      return { t, m, mcNow, change, check, v };
+      return { t, m, mcNow, change, check, v, bw, death };
     })
     .sort((a, b) => {
       const x = a.v[sort.key], y = b.v[sort.key];
@@ -134,6 +156,9 @@ export default function Home() {
             <option value="h24:-1">Subida 24 h</option>
             <option value="visita:-1">Cambio desde tu visita</option>
             <option value="fiab:-1">Fiabilidad (mejor)</option>
+            <option value="txns:-1">Más operaciones (franja)</option>
+            <option value="presion:-1">Más presión compradora</option>
+            <option value="muerte:1">Más viva</option>
             <option value="nombre:1">Nombre</option>
           </select>
         </label>
@@ -174,34 +199,74 @@ export default function Home() {
           })}
         </div>
       ) : (
-        <table className="coins">
+        <>
+        <div className="rank-tools">
+          <div className="seg">
+            {(Object.keys(WIN_LABEL) as Win[]).map((w) => <button key={w} className={win === w ? "on" : ""} onClick={() => setWin(w)}>{WIN_LABEL[w]}</button>)}
+          </div>
+          <span className="muted small">Txns, volumen y compras/ventas de las últimas {WIN_LABEL[win].toLowerCase()}</span>
+          <button className="secondary small-btn" onClick={() => setColsOpen(!colsOpen)}>Columnas</button>
+        </div>
+        {colsOpen && (
+          <div className="jchoices col-choices">
+            {COLS.map(([c, l]) => <button key={c} className={`chip ${show(c) ? "on" : ""}`} onClick={() => setCols(show(c) ? cols.filter((x) => x !== c) : COLS.map(([k]) => k).filter((k) => k === c || cols.includes(k)))}>{l}</button>)}
+            <button className="chip" onClick={() => setCols(DEFAULT_COLS)}>Por defecto</button>
+          </div>
+        )}
+        <div className="rank-wrap">
+        <table className="coins rank">
           <thead>
             <tr>
-              <Th k="nombre">Moneda</Th><Th k="mc">MC</Th><Th k="liq">Liquidez</Th><Th k="vol">Vol. 24 h</Th>
-              <Th k="m5">5m</Th><Th k="h1">1h</Th><Th k="h24">24h</Th><Th k="visita">Desde tu visita</Th>
-              <Th k="edad" title="Edad del par">Edad</Th><Th k="fiab" title="Nota del chequeo rápido (sin velas). Entra en la moneda para el chequeo completo.">Fiabilidad</Th>
+              <th>#</th>
+              <Th k="nombre">Moneda</Th>
+              {show("precio") && <Th k="precio">Precio</Th>}
+              {show("edad") && <Th k="edad" title="Edad del par">Edad</Th>}
+              {show("txns") && <Th k="txns">Txns</Th>}
+              {show("volw") && <Th k="volw">Volumen</Th>}
+              {show("presion") && <Th k="presion" title="% de compras sobre el total de operaciones">Compras/ventas</Th>}
+              {show("m5") && <Th k="m5">5m</Th>}
+              {show("h1") && <Th k="h1">1h</Th>}
+              {show("h6") && <Th k="h6">6h</Th>}
+              {show("h24") && <Th k="h24">24h</Th>}
+              {show("liq") && <Th k="liq">Liquidez</Th>}
+              {show("mc") && <Th k="mc">MC</Th>}
+              {show("visita") && <Th k="visita">Desde tu visita</Th>}
+              {show("fiab") && <Th k="fiab" title="Nota del chequeo rápido (sin velas). Entra en la moneda para el chequeo completo.">Fiabilidad</Th>}
+              {show("muerte") && <Th k="muerte" title="Medidor de muerte (0 viva, 100 muerta)">Muerte</Th>}
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ t, m, mcNow, change, check, v }) => (
+            {rows.map(({ t, m, mcNow, change, check, v, bw, death }, idx) => (
               <tr key={t.mint} className={t.active ? "" : "muted"} onClick={() => navigate(`/token/${t.mint}`)} style={{ cursor: "pointer" }}>
+                <td className="muted">#{idx + 1}</td>
                 <td>
                   <Link to={`/token/${t.mint}`} className="coin"><TokenAvatar t={t} size="sm" /><b>{t.symbol ?? shortAddr(t.mint)}</b></Link>
                   <div className="muted small">{t.name} · {PROTOCOL_LABEL[t.protocol]} · {t.phase === "migrada" ? "Migrated" : t.phase === "curva" ? "Curva" : "—"}{t.active ? "" : " · parado"}</div>
                 </td>
-                <td><AnimatedNumber value={mcNow} format={usd} /></td>
-                <td>{usd(v.liq as number | null)}</td>
-                <td>{usd(v.vol as number | null)}</td>
-                <td><ChangePill label="" value={m?.change?.m5} /></td>
-                <td><ChangePill label="" value={m?.change?.h1} /></td>
-                <td><ChangePill label="" value={m?.change?.h24} /></td>
-                <td className={change == null ? "" : change >= 0 ? "up" : "down"}><b>{signedPct(change)}</b></td>
-                <td>{ago(t.pairCreatedAt).replace("hace ", "")}</td>
-                <td>{check ? <ScoreBadge r={check} /> : "—"}</td>
+                {show("precio") && <td className="mono">{m?.priceUsd != null ? price(m.priceUsd) : "—"}</td>}
+                {show("edad") && <td>{ago(t.pairCreatedAt).replace("hace ", "")}</td>}
+                {show("txns") && <td>{v.txns != null ? (v.txns as number).toLocaleString("es-ES") : "—"}</td>}
+                {show("volw") && <td>{usd(v.volw as number | null)}</td>}
+                {show("presion") && <td>{bw?.buys != null && bw?.sells != null ? (
+                  <div className="mini-split" title={`${bw.buys} compras / ${bw.sells} ventas`}>
+                    <span className="small"><span className="up">{bw.buys}</span> / <span className="down">{bw.sells}</span></span>
+                    <div className="split-bar"><i className="up" style={{ width: `${v.presion}%` }} /><i className="down" style={{ width: `${100 - (v.presion as number)}%` }} /></div>
+                  </div>) : "—"}</td>}
+                {show("m5") && <td className="heat" style={heat(m?.change?.m5)}>{signedPct(m?.change?.m5)}</td>}
+                {show("h1") && <td className="heat" style={heat(m?.change?.h1)}>{signedPct(m?.change?.h1)}</td>}
+                {show("h6") && <td className="heat" style={heat(m?.change?.h6)}>{signedPct(m?.change?.h6)}</td>}
+                {show("h24") && <td className="heat" style={heat(m?.change?.h24)}>{signedPct(m?.change?.h24)}</td>}
+                {show("liq") && <td>{usd(v.liq as number | null)}</td>}
+                {show("mc") && <td><AnimatedNumber value={mcNow} format={usd} /></td>}
+                {show("visita") && <td className={change == null ? "" : change >= 0 ? "up" : "down"}><b>{signedPct(change)}</b></td>}
+                {show("fiab") && <td>{check ? <ScoreBadge r={check} /> : "—"}</td>}
+                {show("muerte") && <td><span className={`lvl ${state.graves?.[t.mint] ? "muerta" : death.level}`}>{state.graves?.[t.mint] ? "⚰ " : ""}{death.score}</span></td>}
               </tr>
             ))}
           </tbody>
         </table>
+        </div>
+        </>
       )}
 
       <h2>Copia de seguridad</h2>

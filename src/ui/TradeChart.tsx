@@ -24,6 +24,10 @@ interface Props {
   usdPerSol: number | null;
   /** Avisa de las velas dibujadas (en MC USD) para el panel de análisis técnico. */
   onBars?: (bars: Bar[], tf: ChartTf | null) => void;
+  /** Operaciones grandes del feed (ballenas) para marcarlas en el gráfico. */
+  bigTrades?: { at: number; kind: "buy" | "sell"; usd: number }[];
+  /** Niveles extra (entrada sugerida, stop, objetivo) en MC USD. */
+  levels?: { mc: number; title: string; color: string }[];
 }
 
 type Ind = { ema: boolean; bb: boolean; rsi: boolean; macd: boolean };
@@ -264,14 +268,27 @@ export default function TradeChart(p: Props) {
         shape: f.side === "compra" ? "arrowUp" : "arrowDown",
         text: `${f.side === "compra" ? "Compra" : "Venta"} ${f.sol.toLocaleString("es-ES", { maximumFractionDigits: 2 })} SOL`,
       }));
-    markers.current?.setMarkers(ms);
+    const fmtK = (n: number) => (n >= 1000 ? `${(n / 1000).toLocaleString("es-ES", { maximumFractionDigits: 1 })}K $` : `${Math.round(n)} $`);
+    const big: SeriesMarker<Time>[] = (p.bigTrades ?? [])
+      .filter((b) => b.at >= rows[0].ms)
+      .map((b) => ({
+        time: snap(b.at),
+        position: b.kind === "buy" ? "belowBar" : "aboveBar",
+        color: b.kind === "buy" ? "rgba(34,197,94,.75)" : "rgba(239,68,68,.75)",
+        shape: "circle",
+        size: b.usd >= 5000 ? 2 : 1,
+        text: fmtK(b.usd),
+      }));
+    // Las marcas deben ir ordenadas por tiempo.
+    markers.current?.setMarkers([...ms, ...big].sort((a, b) => (a.time as number) - (b.time as number)));
     const lines = [
       p.entryMc ? s.createPriceLine({ price: p.entryMc, color: C.entry, lineWidth: 2, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "Tu entrada" }) : null,
       ...p.orders.filter((o) => o.triggerMcUsd).map((o) =>
         s.createPriceLine({ price: o.triggerMcUsd!, color: o.kind === "stop" ? C.sell : C.order, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: `${o.kind === "stop" ? "Stop" : o.side === "compra" ? "Compra lím." : "Venta lím."}` })),
+      ...(p.levels ?? []).map((l) => s.createPriceLine({ price: l.mc, color: l.color, lineWidth: 1, lineStyle: LineStyle.LargeDashed, axisLabelVisible: true, title: l.title })),
     ];
     return () => { for (const l of lines) if (l) try { s.removePriceLine(l); } catch { /* gráfico ya destruido */ } };
-  }, [rows, p.fills, p.orders, p.entryMc, mode, tf]);
+  }, [rows, p.fills, p.orders, p.entryMc, mode, tf, p.bigTrades, p.levels]);
 
   const last = rows.at(-1);
   const first = rows[0];
@@ -309,7 +326,7 @@ export default function TradeChart(p: Props) {
       </div>
       {error && rows.length > 0 && <p className="muted small">{error} Se sigue actualizando con el precio en vivo.</p>}
       <p className="muted small legend">
-        Pasa el ratón por el gráfico para ver precio, market cap y cambio. <span className="lg buy">▲ tus compras</span> <span className="lg sell">▼ tus ventas</span> <span className="lg entry">— tu entrada</span> <span className="lg order">··· órdenes pendientes</span>
+        Pasa el ratón por el gráfico para ver precio, market cap y cambio. <span className="lg buy">▲ tus compras</span> <span className="lg sell">▼ tus ventas</span> <span className="lg entry">— tu entrada</span> <span className="lg order">··· órdenes pendientes</span>{p.bigTrades?.length ? <span className="lg">● operaciones grandes de otros</span> : null}
       </p>
     </div>
   );

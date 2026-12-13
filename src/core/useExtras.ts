@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useApp } from "./AppContext";
 import { fetchPool, type PoolStats } from "./pool";
+import { fetchTrades, type Trade } from "./trades";
 import { fetchOnchain, type OnchainSnapshot } from "./solana";
 import type { Token } from "./types";
 
@@ -11,6 +12,8 @@ export function useExtras(t: Token | undefined) {
   const [pool, setPool] = useState<PoolStats | null>(null);
   const [onchainError, setOnchainError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [trades, setTrades] = useState<Trade[]>([]);
+  const [tradesError, setTradesError] = useState<string | null>(null);
   const mint = t?.mint, pair = t?.pairAddress ?? null;
 
   const loadOnchain = async () => {
@@ -37,15 +40,27 @@ export function useExtras(t: Token | undefined) {
   useEffect(() => {
     setOnchain(null);
     setPool(null);
+    setTrades([]);
     if (!mint) return;
+    // Feed de operaciones: se van acumulando mientras la ficha está abierta (la API da las últimas 300).
+    const loadTrades = () => pair && fetchTrades(pair).then((list) => {
+      setTradesError(null);
+      setTrades((cur) => {
+        const seen = new Set(cur.map((x) => x.id));
+        const fresh = list.filter((x) => !seen.has(x.id));
+        return fresh.length ? [...fresh, ...cur].sort((a, b) => b.at - a.at).slice(0, 1500) : cur;
+      });
+    }).catch((e) => setTradesError(e instanceof Error ? e.message : String(e)));
+    loadTrades();
+    const c = setInterval(() => document.visibilityState === "visible" && loadTrades(), 20_000);
     loadOnchain();
     const loadPool = () => pair && fetchPool(pair).then(setPool).catch(() => undefined);
     loadPool();
     const a = setInterval(() => document.visibilityState === "visible" && loadOnchain(), 10 * 60_000);
     const b = setInterval(() => document.visibilityState === "visible" && loadPool(), 2 * 60_000);
-    return () => { clearInterval(a); clearInterval(b); };
+    return () => { clearInterval(a); clearInterval(b); clearInterval(c); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mint, pair]);
 
-  return { onchain, pool, onchainError, loading, reloadOnchain: loadOnchain };
+  return { onchain, pool, onchainError, loading, reloadOnchain: loadOnchain, trades, tradesError };
 }

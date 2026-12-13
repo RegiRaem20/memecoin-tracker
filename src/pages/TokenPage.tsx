@@ -22,6 +22,12 @@ import { findSimilar, fingerprint } from "../core/library";
 import { buildReport } from "../core/report";
 import { checkToken } from "../core/check";
 import { daysFromHistory, mergeDays } from "../core/daily";
+import TradesFeed from "../ui/TradesFeed";
+import EntryPanel from "../ui/EntryPanel";
+import { suggestEntry } from "../core/entry";
+import { deathMeter } from "../core/library";
+import { whaleThreshold } from "../core/trades";
+import { useMemo } from "react";
 
 export default function TokenPage() {
   const { mint = "" } = useParams();
@@ -31,6 +37,10 @@ export default function TokenPage() {
   const t = state.tokens[mint];
   const extras = useExtras(t);
   const [copied, setCopied] = useState(false);
+  const bigTrades = useMemo(() => {
+    const th = whaleThreshold(extras.trades);
+    return extras.trades.filter((x) => x.usd >= th).slice(0, 80);
+  }, [extras.trades]);
   if (!t) return <p className="muted">No sigues esta moneda. Pega su contrato en la página de inicio.</p>;
   const m = markets.get(mint);
   const history = state.history[mint] ?? [];
@@ -44,10 +54,18 @@ export default function TokenPage() {
   const print = state.prints?.[mint] ?? (m ? fingerprint(t, m) : null);
   const similar = print ? findSimilar(state, mint, print, state.graves ?? {}) : [];
   const days = mergeDays(daysFromHistory(history), state.daily?.[mint] ?? []);
+  const liveCheck = m ? checkToken(t, m, null, Date.now(), extras.onchain, extras.pool, extras.trades) : null;
+  const plan = suggestEntry(bars.bars, q.mcUsd, liveCheck, deathMeter(m, history, state.daily?.[mint] ?? [], state.onchain?.[mint] ?? []));
+  const planLevels = plan.zoneLow != null && plan.stance !== "no_entrar" ? [
+    { mc: (plan.zoneLow + plan.zoneHigh!) / 2, title: "Zona entrada", color: "#a78bfa" },
+    { mc: plan.stop!, title: "Stop sugerido", color: "#f87171" },
+    { mc: plan.target1!, title: "Objetivo 1", color: "#4ade80" },
+  ] : [];
+  const supply = m?.marketCapUsd && m.priceUsd ? m.marketCapUsd / m.priceUsd : null;
 
   function exportReport() {
-    const check = checkToken(t, m, null, Date.now(), extras.onchain, extras.pool);
-    const text = buildReport(state, mint, m, { check, onchain: extras.onchain, pool: extras.pool, bars: bars.bars, tf: bars.tf, similar });
+    const check = checkToken(t, m, null, Date.now(), extras.onchain, extras.pool, extras.trades);
+    const text = buildReport(state, mint, m, { check, onchain: extras.onchain, pool: extras.pool, bars: bars.bars, tf: bars.tf, similar, trades: extras.trades, plan });
     navigator.clipboard?.writeText(text).catch(() => undefined);
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
@@ -134,8 +152,14 @@ export default function TokenPage() {
         entryMc={entry?.avgMc ?? pnl?.entryMc ?? null}
         mcPerSol={q.mcPerSol}
         usdPerSol={q.usdPerSol}
+        bigTrades={bigTrades}
+        levels={planLevels}
         onBars={(b, tf) => setBars((cur) => (cur.bars.length === b.length && cur.bars.at(-1)?.c === b.at(-1)?.c && cur.tf === tf ? cur : { bars: b, tf }))}
       />
+
+      <EntryPanel plan={plan} mint={mint} m={m} mcNow={q.mcUsd} />
+
+      <TradesFeed trades={extras.trades} error={extras.tradesError} supply={supply} />
 
       <TaPanel bars={bars.bars} tf={bars.tf} mcNow={q.mcUsd} />
 
@@ -156,7 +180,7 @@ export default function TokenPage() {
         <Stat label="Edad del par" value={ago(t.pairCreatedAt)} />
       </section>
 
-      <CheckPanel token={t} onchain={extras.onchain} pool={extras.pool} />
+      <CheckPanel token={t} onchain={extras.onchain} pool={extras.pool} trades={extras.trades} />
 
       <LibraryPanel t={t} m={m} similar={similar} />
 
