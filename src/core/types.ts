@@ -84,6 +84,8 @@ export interface AppState {
   wallets?: Record<string, FollowedWallet>;
   /** Veces que una wallet seguida operó en tus monedas (clave = moneda). */
   walletHits?: Record<string, WalletHit[]>;
+  /** Huecos de cobertura al vigilar wallets: tiempo en que pudo haber operaciones que no se vieron (por moneda). */
+  walletGaps?: Record<string, WalletGap>;
   /** Listas de seguimiento (watchlists). */
   lists?: Record<string, WatchList>;
   /** Nota libre por moneda. */
@@ -111,6 +113,7 @@ export interface AlertPrefs { sound: boolean; browser: boolean; volSpike: boolea
 
 export interface FollowedWallet { label: string; addedAt: number }
 export interface WalletHit { wallet: string; at: number; kind: "buy" | "sell"; usd: number; tx: string }
+export interface WalletGap { at: number; missedMin: number; count: number; totalMin: number }
 export interface WatchList { id: string; name: string; color: string; mints: string[] }
 
 export interface OnchainPoint { at: number; top10Pct: number; top1Pct: number; mintRevoked: boolean; freezeRevoked: boolean }

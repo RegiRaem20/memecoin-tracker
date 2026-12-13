@@ -34,7 +34,13 @@ import { deathMeter } from "../core/library";
 import { whaleThreshold } from "../core/trades";
 import { useMemo } from "react";
 
+type Tab = "operar" | "flujo" | "analisis" | "seguridad" | "historia";
+const TABS: [Tab, string][] = [["operar", "Entrada y práctica"], ["flujo", "Flujo"], ["analisis", "Análisis"], ["seguridad", "Seguridad"], ["historia", "Historia"]];
+const TAB_KEY = "memecoin-tracker-pestana-ficha";
+
 export default function TokenPage() {
+  const [tab, setTab] = useState<Tab>(() => (TABS.some(([k]) => k === localStorage.getItem(TAB_KEY)) ? localStorage.getItem(TAB_KEY) as Tab : "operar"));
+  const pickTab = (k: Tab) => { setTab(k); localStorage.setItem(TAB_KEY, k); };
   const { mint = "" } = useParams();
   const { state, markets, lastRefresh, update, getState } = useApp();
   const navigate = useNavigate();
@@ -216,46 +222,57 @@ export default function TokenPage() {
         </div>
       )}
 
-      <EntryPanel plan={plan} mint={mint} m={m} mcNow={q.mcUsd} />
+      <div className="tabs" role="tablist" aria-label="Secciones de la ficha">
+        {TABS.map(([k, label]) => (
+          <button key={k} role="tab" id={`tab-${k}`} aria-selected={tab === k} aria-controls={`panel-${k}`} className={tab === k ? "on" : ""} onClick={() => pickTab(k)}>
+            {label}
+            {k === "seguridad" && liveCheck?.verdict === "descartar" && <i className="tab-dot bad" title="El chequeo encontró vetos" />}
+            {k === "flujo" && extras.trades.length > 0 && <span className="tab-count">{extras.trades.length}</span>}
+          </button>
+        ))}
+      </div>
 
-      <TradesFeed mint={mint} trades={extras.trades} error={extras.tradesError} supply={supply} />
-
-      <TaPanel bars={bars.bars} tf={bars.tf} mcNow={q.mcUsd} />
-
-      {q.mcPerSol && (
-        <ClaudePanel mint={mint} pool={t.pairAddress} base={{
-          symbol: t.symbol ?? shortAddr(mint), name: t.name, mint, phase: PHASE_LABEL[t.phase], protocol: PROTOCOL_LABEL[t.protocol],
-          ageH: t.pairCreatedAt ? (Date.now() - t.pairCreatedAt) / 3600_000 : null,
-          mcNow: q.mcUsd, liq: q.liquidityUsd, vol24: m?.volume24hUsd ?? null, change: m?.change, mcPerSol: q.mcPerSol,
-          days, ath, check: liveCheck, plan, trades: extras.trades, fees,
-          position: pnl ? { entryMc: entry?.avgMc ?? pnl.entryMc ?? null, pnlPct: pnl.pnlPct ?? null } : null,
-        }} />
-      )}
-
-      <MarketPanel m={m} pool={extras.pool} bars={bars.bars} tf={bars.tf} days={days} mcNow={q.mcUsd} fees={fees} />
-
-      <SecurityPanel oc={extras.onchain} history={state.onchain?.[mint] ?? []} error={extras.onchainError} loading={extras.loading} onReload={extras.reloadOnchain} />
-
-      <section className="grid">
-        <Stat label="Liquidez" value={<AnimatedNumber value={q.liquidityUsd} format={usd} />} />
-        <Stat label="Volumen 24 h" value={<AnimatedNumber value={m?.volume24hUsd ?? null} format={usd} />} />
-        <Stat label="Compras / ventas 24 h" value={
-          <>
-            <span className="up">{buys ?? "—"}</span> / <span className="down">{sells ?? "—"}</span>
-            {buyShare != null && <div className="bsbar"><i style={{ width: `${buyShare}%` }} /></div>}
-          </>
-        } />
-        <Stat label="Liquidez / MC" value={q.liquidityUsd && q.mcUsd ? `${((q.liquidityUsd / q.mcUsd) * 100).toLocaleString("es-ES", { maximumFractionDigits: 1 })}%` : "—"} />
-        <Stat label="Edad del par" value={ago(t.pairCreatedAt)} />
-      </section>
-
-      <CheckPanel token={t} onchain={extras.onchain} pool={extras.pool} trades={extras.trades} fees={fees} />
-
-      <LibraryPanel t={t} m={m} similar={similar} />
-
-      <DailyPanel mint={mint} />
-
-      <PracticePanel mint={mint} />
+      {/* Los paneles ocultos siguen montados para no perder lo que van acumulando (feed, velas…). */}
+      <div role="tabpanel" id="panel-operar" aria-labelledby="tab-operar" hidden={tab !== "operar"}>
+          <EntryPanel plan={plan} mint={mint} m={m} mcNow={q.mcUsd} />
+          <PracticePanel mint={mint} />
+      </div>
+      <div role="tabpanel" id="panel-flujo" aria-labelledby="tab-flujo" hidden={tab !== "flujo"}>
+          <TradesFeed mint={mint} trades={extras.trades} error={extras.tradesError} supply={supply} />
+          <MarketPanel m={m} pool={extras.pool} bars={bars.bars} tf={bars.tf} days={days} mcNow={q.mcUsd} fees={fees} />
+          <section className="grid">
+            <Stat label="Liquidez" value={<AnimatedNumber value={q.liquidityUsd} format={usd} />} />
+            <Stat label="Volumen 24 h" value={<AnimatedNumber value={m?.volume24hUsd ?? null} format={usd} />} />
+            <Stat label="Compras / ventas 24 h" value={
+              <>
+                <span className="up">{buys ?? "—"}</span> / <span className="down">{sells ?? "—"}</span>
+                {buyShare != null && <div className="bsbar"><i style={{ width: `${buyShare}%` }} /></div>}
+              </>
+            } />
+            <Stat label="Liquidez / MC" value={q.liquidityUsd && q.mcUsd ? `${((q.liquidityUsd / q.mcUsd) * 100).toLocaleString("es-ES", { maximumFractionDigits: 1 })}%` : "—"} />
+            <Stat label="Edad del par" value={ago(t.pairCreatedAt)} />
+          </section>
+      </div>
+      <div role="tabpanel" id="panel-analisis" aria-labelledby="tab-analisis" hidden={tab !== "analisis"}>
+          <TaPanel bars={bars.bars} tf={bars.tf} mcNow={q.mcUsd} />
+          {q.mcPerSol && (
+            <ClaudePanel mint={mint} pool={t.pairAddress} base={{
+              symbol: t.symbol ?? shortAddr(mint), name: t.name, mint, phase: PHASE_LABEL[t.phase], protocol: PROTOCOL_LABEL[t.protocol],
+              ageH: t.pairCreatedAt ? (Date.now() - t.pairCreatedAt) / 3600_000 : null,
+              mcNow: q.mcUsd, liq: q.liquidityUsd, vol24: m?.volume24hUsd ?? null, change: m?.change, mcPerSol: q.mcPerSol,
+              days, ath, check: liveCheck, plan, trades: extras.trades, fees,
+              position: pnl ? { entryMc: entry?.avgMc ?? pnl.entryMc ?? null, pnlPct: pnl.pnlPct ?? null } : null,
+            }} />
+          )}
+      </div>
+      <div role="tabpanel" id="panel-seguridad" aria-labelledby="tab-seguridad" hidden={tab !== "seguridad"}>
+          <SecurityPanel oc={extras.onchain} history={state.onchain?.[mint] ?? []} error={extras.onchainError} loading={extras.loading} onReload={extras.reloadOnchain} />
+          <CheckPanel token={t} onchain={extras.onchain} pool={extras.pool} trades={extras.trades} fees={fees} />
+      </div>
+      <div role="tabpanel" id="panel-historia" aria-labelledby="tab-historia" hidden={tab !== "historia"}>
+          <LibraryPanel t={t} m={m} similar={similar} />
+          <DailyPanel mint={mint} />
+      </div>
     </>
   );
 }

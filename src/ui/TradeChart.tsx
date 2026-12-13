@@ -138,7 +138,8 @@ export default function TradeChart(p: Props) {
       crosshair: { mode: CrosshairMode.Magnet, vertLine: { color: "rgba(124,92,255,.6)", labelBackgroundColor: C.accent }, horzLine: { color: "rgba(124,92,255,.6)", labelBackgroundColor: C.accent } },
       rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.1, bottom: mode === "velas" ? 0.22 : 0.05 } },
       timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false, rightOffset: 4 },
-      localization: { locale: "es-ES", priceFormatter: (v: number) => usd(v) },
+      // Sin priceFormatter global: cada serie usa su propio formato (el RSI no lleva "$").
+      localization: { locale: "es-ES" },
     });
     const priceFormat = { type: "custom" as const, formatter: (v: number) => usd(v), minMove: 0.01 };
     let s: ISeriesApi<"Candlestick"> | ISeriesApi<"Area">;
@@ -288,9 +289,8 @@ export default function TradeChart(p: Props) {
         position: f.side === "compra" ? "belowBar" : "aboveBar",
         color: f.side === "compra" ? C.buy : C.sell,
         shape: f.side === "compra" ? "arrowUp" : "arrowDown",
-        text: `${f.side === "compra" ? "Compra" : "Venta"} ${f.sol.toLocaleString("es-ES", { maximumFractionDigits: 2 })} SOL`,
+        text: `${f.sol.toLocaleString("es-ES", { maximumFractionDigits: 2 })} SOL`,
       }));
-    const fmtK = (n: number) => (n >= 1000 ? `${(n / 1000).toLocaleString("es-ES", { maximumFractionDigits: 1 })}K $` : `${Math.round(n)} $`);
     const big: SeriesMarker<Time>[] = (p.bigTrades ?? [])
       .filter((b) => b.at >= rows[0].ms)
       .map((b) => ({
@@ -298,8 +298,8 @@ export default function TradeChart(p: Props) {
         position: b.kind === "buy" ? "belowBar" : "aboveBar",
         color: b.kind === "buy" ? "rgba(34,197,94,.75)" : "rgba(239,68,68,.75)",
         shape: "circle",
-        size: b.usd >= 5000 ? 2 : 1,
-        text: fmtK(b.usd),
+        // Sin texto: las cifras se montaban sobre las velas. El tamaño indica lo grande que es (detalle en el feed).
+        size: b.usd >= 5000 ? 1.4 : b.usd >= 2000 ? 1 : 0.7,
       }));
     // Las marcas deben ir ordenadas por tiempo.
     markers.current?.setMarkers([...ms, ...big].sort((a, b) => (a.time as number) - (b.time as number)));
@@ -383,7 +383,7 @@ export default function TradeChart(p: Props) {
       </div>
       {error && rows.length > 0 && <p className="muted small">{error} Se sigue actualizando con el precio en vivo.</p>}
       {!p.compact && <p className="muted small legend">
-        Pasa el ratón por el gráfico para ver precio, market cap y cambio.{p.onOrder ? " Haz clic en un nivel para crear una orden, dibujar una línea o poner un aviso." : ""} <span className="lg buy">▲ tus compras</span> <span className="lg sell">▼ tus ventas</span> <span className="lg entry">— tu entrada</span> <span className="lg order">··· órdenes pendientes</span>{p.bigTrades?.length ? <span className="lg">● operaciones grandes de otros</span> : null}
+        Pasa el ratón por el gráfico para ver precio, market cap y cambio.{p.onOrder ? " Haz clic en un nivel para crear una orden, dibujar una línea o poner un aviso." : ""} <span className="lg lg-buy">▲ tus compras</span> <span className="lg lg-sell">▼ tus ventas</span> <span className="lg lg-entry">— tu entrada</span> <span className="lg lg-order">··· órdenes pendientes</span>{p.bigTrades?.length ? <span className="lg">● operaciones grandes de otros (más grande = más $; detalle en Flujo)</span> : null}
       </p>}
     </div>
   );
