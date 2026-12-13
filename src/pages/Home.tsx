@@ -10,6 +10,7 @@ import { getOwnRpc, setOwnRpc } from "../core/solana";
 import { deathMeter } from "../core/library";
 import Sparkline from "../ui/Sparkline";
 import { ListDots, listsOf } from "../ui/Lists";
+import { DEFAULT_PREFS } from "../core/alerts";
 import { exportState, importState, storageUsedKb } from "../core/storage";
 import { ago, price, PROTOCOL_LABEL, shortAddr, signedPct, usd } from "../lib/format";
 
@@ -293,6 +294,28 @@ export default function Home() {
       </div>
 
       <h2>Ajustes</h2>
+      <div className="card stack">
+        <b>Avisos (solo con la app abierta)</b>
+        {(() => {
+          const pr = state.alertPrefs ?? DEFAULT_PREFS;
+          const set = (k: keyof typeof pr, v: boolean) => update((s) => ({ ...s, alertPrefs: { ...(s.alertPrefs ?? DEFAULT_PREFS), [k]: v } }));
+          return (
+            <div className="prefs">
+              <label><input type="checkbox" checked={pr.sound} onChange={(e) => set("sound", e.target.checked)} /> Sonido</label>
+              <label><input type="checkbox" checked={pr.volSpike} onChange={(e) => set("volSpike", e.target.checked)} /> Avisar si el volumen de 5 min se dispara (3x lo normal)</label>
+              <label><input type="checkbox" checked={pr.browser} onChange={async (e) => {
+                const on = e.target.checked;
+                if (on && "Notification" in window && Notification.permission !== "granted") {
+                  const r = await Notification.requestPermission();
+                  if (r !== "granted") return;
+                }
+                set("browser", on);
+              }} /> Notificaciones del navegador (aunque estés en otra pestaña)</label>
+              <span className="muted small">Los avisos de precio se crean haciendo clic en el gráfico de una moneda → «Avisarme».</span>
+            </div>
+          );
+        })()}
+      </div>
       <div className="card stack">
         <label>RPC de Solana propia (opcional)
           <div className="row">

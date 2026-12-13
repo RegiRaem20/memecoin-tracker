@@ -90,3 +90,15 @@ export async function candlesCached(pool: string, tf: ChartTf, maxAgeMs = 90_000
   return c;
 }
 export const peekCandles = (pool: string, tf: ChartTf) => candleCache.get(`${pool}:${tf}`)?.candles ?? null;
+
+/** Velas de un tramo pasado (para el modo repetición): hasta 1000 velas que empiezan en `fromMs`. */
+export async function fetchCandlesFrom(pool: string, tf: ChartTf, fromMs: number, now = Date.now()): Promise<Candle[]> {
+  const [timeframe, aggregate] = tf === "1h" ? ["hour", 1] : ["minute", parseInt(tf)];
+  const before = Math.min(now, fromMs + 1000 * TF_MS[tf]);
+  const url = `https://api.geckoterminal.com/api/v2/networks/solana/pools/${pool}/ohlcv/${timeframe}` +
+    `?aggregate=${aggregate}&limit=1000&before_timestamp=${Math.floor(before / 1000)}&currency=token&token=base`;
+  const res = await geckoFetch(url);
+  if (res.status === 429) throw new Error("GeckoTerminal pide esperar un minuto (límite gratis).");
+  if (!res.ok) throw new Error(`GeckoTerminal respondió ${res.status}`);
+  return parseOhlcv(await res.json()).filter((c) => c.at >= fromMs);
+}

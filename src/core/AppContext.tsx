@@ -1,3 +1,4 @@
+import { snapCheck } from "./calibrate";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { fetchMarket, fetchMarkets } from "../../supabase/functions/_shared/dexscreener.ts";
 import { detectPhase, detectProtocol } from "../../supabase/functions/_shared/protocol.ts";
@@ -103,6 +104,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         next.tokens[mint] = withMarket(next.tokens[mint], m);
         next.history[mint] = addLivePoint(next.history[mint] ?? [], pointFromMarket(now, m));
         if (!next.prints?.[mint]) next.prints = { ...(next.prints ?? {}), [mint]: fingerprint(next.tokens[mint], m, now) };
+        if (!next.checkSnaps?.[mint]) next.checkSnaps = { ...(next.checkSnaps ?? {}), [mint]: snapCheck(next.tokens[mint], m, now) };
         // Medidor de muerte: si muere, va al cementerio con su huella.
         const tk = next.tokens[mint];
         if (!next.graves?.[mint] && now - new Date(tk.addedAt).getTime() > 3600_000) {
@@ -207,6 +209,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         tokens: { ...s.tokens, [mint]: { ...withMarket(base, m), active: true } },
         history: { ...s.history, [mint]: addLivePoint(s.history[mint] ?? [], pointFromMarket(now, m)) },
         prints: s.prints?.[mint] ? s.prints : { ...(s.prints ?? {}), [mint]: fingerprint(withMarket(base, m), m, now) },
+        checkSnaps: s.checkSnaps?.[mint] ? s.checkSnaps : { ...(s.checkSnaps ?? {}), [mint]: snapCheck(withMarket(base, m), m, now) },
       };
     });
   }, [update]);

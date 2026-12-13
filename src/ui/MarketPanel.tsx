@@ -5,6 +5,7 @@ import { TF_MS } from "../core/gecko";
 import type { Bar } from "../core/indicators";
 import type { PoolStats, Win } from "../core/pool";
 import { usd } from "../lib/format";
+import type { FeeEstimate } from "../core/fees";
 
 const pc = (n: number) => `${n > 0 ? "+" : ""}${n.toLocaleString("es-ES", { maximumFractionDigits: 1 })}%`;
 const WINS: [Win, string][] = [["m5", "5 min"], ["h1", "1 h"], ["h6", "6 h"], ["h24", "24 h"]];
@@ -21,8 +22,8 @@ function Split({ a, b, la, lb }: { a: number; b: number; la: string; lb: string 
 }
 
 /** Presión compradora, volumen frente a liquidez, caída desde el pico y velocidad del precio. */
-export default function MarketPanel({ m, pool, bars, tf, days, mcNow }: {
-  m: MarketData | undefined; pool: PoolStats | null; bars: Bar[]; tf: ChartTf | null; days: DayRec[]; mcNow: number | null;
+export default function MarketPanel({ m, pool, bars, tf, days, mcNow, fees }: {
+  m: MarketData | undefined; pool: PoolStats | null; bars: Bar[]; tf: ChartTf | null; days: DayRec[]; mcNow: number | null; fees: FeeEstimate | null;
 }) {
   const supply = m?.marketCapUsd && m.priceUsd ? m.marketCapUsd / m.priceUsd : null;
   const peakDaily = supply ? Math.max(0, ...days.map((d) => d.high * supply)) : 0;
@@ -75,6 +76,20 @@ export default function MarketPanel({ m, pool, bars, tf, days, mcNow }: {
         <div><span>Velocidad (últimas 5 velas)</span><b className={speed == null ? "" : speed >= 0 ? "up" : "down"}>{speed == null ? "—" : `${pc(speed)}/min`}</b></div>
         <div><span>Vela más violenta (1 h)</span><b className={Math.abs(jump) > 30 ? "down" : ""}>{tf ? pc(jump) : "—"}</b></div>
       </div>
+      {fees && (
+        <div className={`fees ${fees.verdict ?? ""}`}>
+          <div>
+            <span className="eyebrow">Fees pagadas frente a MC (R08)</span>
+            <b>{fees.feesSol != null ? `${fees.feesSol.toLocaleString("es-ES", { maximumFractionDigits: 1 })} SOL` : usd(fees.feesUsd)}</b>
+            <span className="muted small"> estimadas · esperadas ~{fees.expectedSol?.toLocaleString("es-ES", { maximumFractionDigits: 1 }) ?? "—"} SOL</span>
+          </div>
+          <div className="fees-bar"><i style={{ width: `${Math.min(100, (fees.ratio ?? 0) * 100)}%` }} /><s style={{ left: "70%" }} /></div>
+          <p className="muted small">
+            {fees.verdict === "muy_bajas" ? "Muy por debajo de lo esperado: el MC puede estar inflado con poco volumen real. " : fees.verdict === "bajas" ? "Algo por debajo de lo esperado. " : fees.verdict === "ok" ? "Acordes al MC. " : ""}
+            Estimación con {usd(fees.volumeUsd)} de volumen registrado × {fees.rateLabel}. No incluye priority fees ni propinas (Axiom o GMGN marcan más), así que tómalo como mínimo.
+          </p>
+        </div>
+      )}
     </section>
   );
 }

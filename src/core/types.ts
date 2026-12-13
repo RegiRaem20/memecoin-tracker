@@ -88,7 +88,20 @@ export interface AppState {
   lists?: Record<string, WatchList>;
   /** Nota libre por moneda. */
   notes?: Record<string, string>;
+  /** Líneas dibujadas en el gráfico (en MC USD) por moneda. */
+  drawings?: Record<string, Drawing[]>;
+  /** Avisos de precio. */
+  alerts?: PriceAlert[];
+  alertPrefs?: AlertPrefs;
+  /** Chequeo rápido guardado al añadir cada moneda, para calibrar las reglas con sus desenlaces. */
+  checkSnaps?: Record<string, CheckSnap>;
 }
+
+export interface CheckSnap { at: number; score: number; verdict: string; flagged: string[]; late: boolean }
+
+export interface Drawing { id: string; mc: number; label: string; color: string }
+export interface PriceAlert { id: string; mint: string; mc: number; dir: "sube" | "baja"; createdAt: number; firedAt: number | null }
+export interface AlertPrefs { sound: boolean; browser: boolean; volSpike: boolean }
 
 export interface FollowedWallet { label: string; addedAt: number }
 export interface WalletHit { wallet: string; at: number; kind: "buy" | "sell"; usd: number; tx: string }

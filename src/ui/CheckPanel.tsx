@@ -6,6 +6,7 @@ import type { Token } from "../core/types";
 import type { OnchainSnapshot } from "../core/solana";
 import type { PoolStats } from "../core/pool";
 import type { Trade } from "../core/trades";
+import type { FeeEstimate } from "../core/fees";
 
 const ICON = { pasa: "✓", aviso: "!", falla: "✕", bonus: "+", sin_dato: "?" } as const;
 
@@ -18,7 +19,7 @@ export function ScoreBadge({ r, onClick }: { r: CheckResult; onClick?: () => voi
 }
 
 /** Botón de chequeo y resultado detallado en la ficha. */
-export default function CheckPanel({ token, onchain, pool, trades }: { token: Token; onchain: OnchainSnapshot | null; pool: PoolStats | null; trades: Trade[] }) {
+export default function CheckPanel({ token, onchain, pool, trades, fees }: { token: Token; onchain: OnchainSnapshot | null; pool: PoolStats | null; trades: Trade[]; fees: FeeEstimate | null }) {
   const { refresh, markets } = useApp();
   const [r, setR] = useState<CheckResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -37,7 +38,7 @@ export default function CheckPanel({ token, onchain, pool, trades }: { token: To
         setNote(`No se pudieron leer las velas (${e instanceof Error ? e.message : e}); el resto del chequeo sí se hizo.`);
       }
     }
-    setR(checkToken(token, m, candles, Date.now(), onchain, pool, trades));
+    setR(checkToken(token, m, candles, Date.now(), onchain, pool, trades, fees));
     setBusy(false);
   }
 
