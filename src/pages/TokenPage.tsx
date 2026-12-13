@@ -26,6 +26,10 @@ import TradesFeed from "../ui/TradesFeed";
 import { ListPicker } from "../ui/Lists";
 import EntryPanel from "../ui/EntryPanel";
 import { suggestEntry } from "../core/entry";
+import { estimateFees } from "../core/fees";
+import { athOf } from "../core/ath";
+import ClaudePanel from "../ui/ClaudePanel";
+import NarrativeChips from "../ui/NarrativeChips";
 import { deathMeter } from "../core/library";
 import { whaleThreshold } from "../core/trades";
 import { useMemo } from "react";
@@ -55,17 +59,34 @@ export default function TokenPage() {
   const print = state.prints?.[mint] ?? (m ? fingerprint(t, m) : null);
   const similar = print ? findSimilar(state, mint, print, state.graves ?? {}) : [];
   const days = mergeDays(daysFromHistory(history), state.daily?.[mint] ?? []);
-  const liveCheck = m ? checkToken(t, m, null, Date.now(), extras.onchain, extras.pool, extras.trades) : null;
+  const fees = estimateFees(m, days, q.usdPerSol);
+  const ath = athOf(state, mint, m, bars.bars.length ? [{ mc: Math.max(...bars.bars.map((b) => b.h)), at: Date.now() }] : []);
+  const liveCheck = m ? checkToken(t, m, null, Date.now(), extras.onchain, extras.pool, extras.trades, fees) : null;
   const plan = suggestEntry(bars.bars, q.mcUsd, liveCheck, deathMeter(m, history, state.daily?.[mint] ?? [], state.onchain?.[mint] ?? []));
   const planLevels = plan.zoneLow != null && plan.stance !== "no_entrar" ? [
     { mc: (plan.zoneLow + plan.zoneHigh!) / 2, title: "Zona entrada", color: "#a78bfa" },
     { mc: plan.stop!, title: "Stop sugerido", color: "#f87171" },
     { mc: plan.target1!, title: "Objetivo 1", color: "#4ade80" },
   ] : [];
+  const drawings = state.drawings?.[mint] ?? [];
+  const myAlerts = (state.alerts ?? []).filter((a) => a.mint === mint);
+  const allLevels = [
+    ...planLevels,
+    ...drawings.map((d) => ({ mc: d.mc, title: d.label, color: d.color })),
+    ...myAlerts.filter((a) => !a.firedAt).map((a) => ({ mc: a.mc, title: `🔔 ${a.dir === "sube" ? "si sube" : "si baja"}`, color: "#fbbf24" })),
+  ];
+  const DRAW_COLORS = ["#e879f9", "#38bdf8", "#fb923c", "#a3e635", "#f472b6"];
+  const addDrawing = (mc: number, label: string) => update((s) => {
+    const list = s.drawings?.[mint] ?? [];
+    return { ...s, drawings: { ...(s.drawings ?? {}), [mint]: [...list, { id: `d${Date.now().toString(36)}`, mc: Math.round(mc), label, color: DRAW_COLORS[list.length % DRAW_COLORS.length] }] } };
+  });
+  const removeDrawing = (id: string) => update((s) => ({ ...s, drawings: { ...(s.drawings ?? {}), [mint]: (s.drawings?.[mint] ?? []).filter((d) => d.id !== id) } }));
+  const addAlert = (mc: number) => update((s) => ({ ...s, alerts: [...(s.alerts ?? []), { id: `a${Date.now().toString(36)}`, mint, mc: Math.round(mc), dir: (q.mcUsd ?? 0) < mc ? "sube" : "baja", createdAt: Date.now(), firedAt: null }] }));
+  const removeAlert = (id: string) => update((s) => ({ ...s, alerts: (s.alerts ?? []).filter((a) => a.id !== id) }));
   const supply = m?.marketCapUsd && m.priceUsd ? m.marketCapUsd / m.priceUsd : null;
 
   function exportReport() {
-    const check = checkToken(t, m, null, Date.now(), extras.onchain, extras.pool, extras.trades);
+    const check = checkToken(t, m, null, Date.now(), extras.onchain, extras.pool, extras.trades, fees);
     const text = buildReport(state, mint, m, { check, onchain: extras.onchain, pool: extras.pool, bars: bars.bars, tf: bars.tf, similar, trades: extras.trades, plan });
     navigator.clipboard?.writeText(text).catch(() => undefined);
     const a = document.createElement("a");
@@ -118,6 +139,7 @@ export default function TokenPage() {
               <a href={`https://dexscreener.com/solana/${t.pairAddress ?? mint}`} target="_blank" rel="noreferrer">DexScreener</a> ·{" "}
               <span className="tag">{PROTOCOL_LABEL[t.protocol]}</span> <span className="tag">{PHASE_LABEL[t.phase]}</span>
             </p>
+            <NarrativeChips mint={mint} />
             <div className="links">
               {t.protocol === "pumpfun" && <a className="lnk pump" href={`https://pump.fun/coin/${mint}`} target="_blank" rel="noreferrer">pump.fun · comentarios</a>}
               {t.protocol === "bonk" && <a className="lnk pump" href={`https://letsbonk.fun/token/${mint}`} target="_blank" rel="noreferrer">letsbonk.fun</a>}
@@ -148,6 +170,16 @@ export default function TokenPage() {
           <span className="eyebrow">Precio</span>
           <AnimatedNumber value={q.priceUsd} format={price} className="ticker-mid" />
         </div>
+        {ath && (
+          <div className="ath-box">
+            <span className="eyebrow">ATH (máximo histórico)</span>
+            <span className="ticker-mid">{usd(ath.mc)}</span>
+            <span className="ath-sub">
+              {ath.fromPct != null && ath.fromPct > -1 ? <b className="up">🔥 En máximos</b> : <><b className="down">{ath.fromPct?.toLocaleString("es-ES", { maximumFractionDigits: 1 })}%</b> · {ath.x?.toLocaleString("es-ES", { maximumFractionDigits: 1 })}x para volver</>}
+              {ath.at && ath.fromPct != null && ath.fromPct <= -1 ? ` · ${new Date(ath.at).toLocaleDateString("es-ES", { day: "2-digit", month: "short" })}` : ""}
+            </span>
+          </div>
+        )}
         <div className="pills">
           <ChangePill label="5m" value={m?.change?.m5} />
           <ChangePill label="1h" value={m?.change?.h1} />
@@ -170,9 +202,19 @@ export default function TokenPage() {
         usdPerSol={q.usdPerSol}
         bigTrades={bigTrades}
         onOrder={chartOrder}
-        levels={planLevels}
+        levels={allLevels}
+        onDraw={addDrawing}
+        onAlert={addAlert}
         onBars={(b, tf) => setBars((cur) => (cur.bars.length === b.length && cur.bars.at(-1)?.c === b.at(-1)?.c && cur.tf === tf ? cur : { bars: b, tf }))}
       />
+
+      {(drawings.length > 0 || myAlerts.length > 0) && (
+        <div className="levels-list">
+          <span className="muted small">Tus líneas y avisos:</span>
+          {drawings.map((d) => <span key={d.id} className="lvchip"><i style={{ background: d.color }} />{d.label} · {usd(d.mc)}<button onClick={() => removeDrawing(d.id)} title="Borrar">✕</button></span>)}
+          {myAlerts.map((a) => <span key={a.id} className={`lvchip ${a.firedAt ? "fired" : ""}`}>🔔 {a.dir === "sube" ? "si sube a" : "si baja a"} {usd(a.mc)}{a.firedAt ? " · cumplido" : ""}<button onClick={() => removeAlert(a.id)} title="Borrar">✕</button></span>)}
+        </div>
+      )}
 
       <EntryPanel plan={plan} mint={mint} m={m} mcNow={q.mcUsd} />
 
@@ -180,7 +222,17 @@ export default function TokenPage() {
 
       <TaPanel bars={bars.bars} tf={bars.tf} mcNow={q.mcUsd} />
 
-      <MarketPanel m={m} pool={extras.pool} bars={bars.bars} tf={bars.tf} days={days} mcNow={q.mcUsd} />
+      {q.mcPerSol && (
+        <ClaudePanel mint={mint} pool={t.pairAddress} base={{
+          symbol: t.symbol ?? shortAddr(mint), name: t.name, mint, phase: PHASE_LABEL[t.phase], protocol: PROTOCOL_LABEL[t.protocol],
+          ageH: t.pairCreatedAt ? (Date.now() - t.pairCreatedAt) / 3600_000 : null,
+          mcNow: q.mcUsd, liq: q.liquidityUsd, vol24: m?.volume24hUsd ?? null, change: m?.change, mcPerSol: q.mcPerSol,
+          days, ath, check: liveCheck, plan, trades: extras.trades, fees,
+          position: pnl ? { entryMc: entry?.avgMc ?? pnl.entryMc ?? null, pnlPct: pnl.pnlPct ?? null } : null,
+        }} />
+      )}
+
+      <MarketPanel m={m} pool={extras.pool} bars={bars.bars} tf={bars.tf} days={days} mcNow={q.mcUsd} fees={fees} />
 
       <SecurityPanel oc={extras.onchain} history={state.onchain?.[mint] ?? []} error={extras.onchainError} loading={extras.loading} onReload={extras.reloadOnchain} />
 
@@ -197,7 +249,7 @@ export default function TokenPage() {
         <Stat label="Edad del par" value={ago(t.pairCreatedAt)} />
       </section>
 
-      <CheckPanel token={t} onchain={extras.onchain} pool={extras.pool} trades={extras.trades} />
+      <CheckPanel token={t} onchain={extras.onchain} pool={extras.pool} trades={extras.trades} fees={fees} />
 
       <LibraryPanel t={t} m={m} similar={similar} />
 

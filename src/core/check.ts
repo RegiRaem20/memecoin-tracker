@@ -6,6 +6,7 @@ import type { Candle } from "./gecko";
 import type { Token } from "./types";
 import type { OnchainSnapshot } from "./solana";
 import { multiWallet, type Trade } from "./trades";
+import type { FeeEstimate } from "./fees";
 import type { PoolStats } from "./pool";
 
 export type CheckStatus = "pasa" | "aviso" | "falla" | "bonus" | "sin_dato";
@@ -43,7 +44,7 @@ const ONCHAIN: [string, string][] = [
   ["R10", "Tendencia del % de bundle"],
 ];
 
-export function checkToken(t: Token, m: MarketData | undefined | null, candles: Candle[] | null, now = Date.now(), oc: OnchainSnapshot | null = null, pool: PoolStats | null = null, trades: Trade[] | null = null): CheckResult {
+export function checkToken(t: Token, m: MarketData | undefined | null, candles: Candle[] | null, now = Date.now(), oc: OnchainSnapshot | null = null, pool: PoolStats | null = null, trades: Trade[] | null = null, fees: FeeEstimate | null = null): CheckResult {
   const items: CheckItem[] = [];
   const add = (x: CheckItem) => items.push(x);
 
@@ -175,6 +176,15 @@ export function checkToken(t: Token, m: MarketData | undefined | null, candles: 
       : cl.length
         ? { rule: "MW", title: "Sin compras multi-wallet", status: "aviso", detail: `${cl.length} ${cl.length === 1 ? "grupo" : "grupos"} de wallets comprando casi lo mismo en el mismo segundo.`, points: 5 }
         : { rule: "MW", title: "Sin compras multi-wallet", status: "pasa", detail: `Ningún grupo sospechoso en las últimas ${trades.length} operaciones.`, points: 0 });
+  }
+
+  if (fees?.ratio != null && fees.feesSol != null && fees.expectedSol != null) {
+    const d = `Estimadas ${fees.feesSol.toLocaleString("es-ES", { maximumFractionDigits: 1 })} SOL (volumen × ${fees.rateLabel}, sin priority fees) frente a ~${fees.expectedSol.toLocaleString("es-ES", { maximumFractionDigits: 1 })} SOL esperados para este MC.`;
+    add(fees.verdict === "muy_bajas"
+      ? { rule: "R08", title: "Fees acordes al MC", status: "aviso", detail: `${d} Muy por debajo: posible gráfico inflado.`, points: 12 }
+      : fees.verdict === "bajas"
+        ? { rule: "R08", title: "Fees acordes al MC", status: "aviso", detail: `${d} Algo bajas.`, points: 5 }
+        : { rule: "R08", title: "Fees acordes al MC", status: "pasa", detail: d, points: 0 });
   }
 
   onchainItems(items, oc, m);

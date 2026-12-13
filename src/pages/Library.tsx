@@ -3,6 +3,9 @@ import { useApp } from "../core/AppContext";
 import { deathMeter, OUTCOME_TEXT, outcome } from "../core/library";
 import { usd } from "../lib/format";
 import TokenAvatar from "../ui/TokenAvatar";
+import { calibrate } from "../core/calibrate";
+import { VERDICT_TEXT } from "../core/check";
+import { replayable } from "./Replay";
 
 const pc = (n: number | null) => (n == null ? "" : `${n > 0 ? "+" : ""}${n.toLocaleString("es-ES", { maximumFractionDigits: 0 })}%`);
 const LEVEL = { viva: "Viva", enferma: "Enferma", agonizando: "Agonizando", muerta: "Muerta" };
@@ -70,6 +73,55 @@ export default function Library() {
           ))}
         </tbody>
       </table>
+
+      <Calibration />
+    </>
+  );
+}
+
+function Calibration() {
+  const { state } = useApp();
+  const c = calibrate(state);
+  const graves = Object.values(state.graves ?? {}).filter((g) => replayable(state, g.mint));
+  return (
+    <>
+      <h2>Calibrar el chequeo</h2>
+      <p className="muted small">
+        Al añadir cada moneda se guarda su chequeo rápido. Cuando se conoce su desenlace ({c.horizon === "7d" ? "a 7 días" : "a 24 h"}), aquí se ve qué reglas saltaron en las que acabaron mal.
+        «Señal» compara el % de malos desenlaces cuando salta la regla con el % general: 1,5x o más = la regla avisa de verdad; cerca de 1x = no aporta. Hacen falta al menos 10 monedas para que sirva.
+      </p>
+      {c.coins === 0 ? <p className="muted">Todavía no hay monedas con chequeo guardado y desenlace. Se empieza a llenar solo con las que añadas a partir de ahora.</p> : (
+        <>
+          <div className="outcome-summary">
+            <div className="oc-box"><b>{c.coins}</b><span>monedas medidas</span></div>
+            <div className="oc-box"><b className="down">{c.baseBadPct?.toFixed(0)}%</b><span>acabaron mal</span></div>
+            {c.byVerdict.map((v) => (
+              <div key={v.verdict} className="oc-box"><b>{v.n ? Math.round((v.bad / v.n) * 100) : 0}%</b><span>mal con «{VERDICT_TEXT[v.verdict as keyof typeof VERDICT_TEXT]}» ({v.n})</span></div>
+            ))}
+          </div>
+          <table className="coins">
+            <thead><tr><th>Regla</th><th>Saltó en</th><th>Acabaron mal</th><th>Acabaron bien</th><th>Señal</th></tr></thead>
+            <tbody>
+              {c.rules.map((r) => (
+                <tr key={r.key}>
+                  <td><b>{r.rule}</b> {r.title}</td>
+                  <td>{r.n}</td>
+                  <td className="down">{r.bad} ({r.badPct.toFixed(0)}%)</td>
+                  <td className="up">{r.good}</td>
+                  <td><span className={`lift ${r.lift == null ? "" : r.lift >= 1.5 ? "good" : r.lift < 1.1 ? "weak" : ""}`}>{r.lift == null ? "—" : `${r.lift.toFixed(1)}x`}</span>{r.n < 5 && <span className="muted small"> pocos datos</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+      {graves.length > 0 && (
+        <>
+          <h2>Practicar con monedas muertas</h2>
+          <p className="muted small">Vuelve a jugar sus velas como si fuera en directo y practica dónde habrías entrado y salido.</p>
+          <div className="jchoices">{graves.map((g) => <Link key={g.mint} className="chip" to={`/repeticion/${g.mint}`}>▶ {g.symbol ?? g.mint.slice(0, 6)}</Link>)}</div>
+        </>
+      )}
     </>
   );
 }

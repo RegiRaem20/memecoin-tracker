@@ -10,15 +10,17 @@ import { getOwnRpc, setOwnRpc } from "../core/solana";
 import { deathMeter } from "../core/library";
 import Sparkline from "../ui/Sparkline";
 import { ListDots, listsOf } from "../ui/Lists";
+import { DEFAULT_PREFS } from "../core/alerts";
+import { athOf } from "../core/ath";
 import { exportState, importState, storageUsedKb } from "../core/storage";
 import { ago, price, PROTOCOL_LABEL, shortAddr, signedPct, usd } from "../lib/format";
 
-type SortKey = "nombre" | "mc" | "liq" | "vol" | "m5" | "h1" | "h6" | "h24" | "visita" | "edad" | "fiab" | "anadida" | "precio" | "txns" | "volw" | "presion" | "muerte";
+type SortKey = "nombre" | "mc" | "liq" | "vol" | "m5" | "h1" | "h6" | "h24" | "visita" | "edad" | "fiab" | "anadida" | "precio" | "txns" | "volw" | "presion" | "muerte" | "ath";
 type Win = "m5" | "h1" | "h6" | "h24";
 const WIN_LABEL: Record<Win, string> = { m5: "5M", h1: "1H", h6: "6H", h24: "24H" };
-type Col = "precio" | "edad" | "txns" | "volw" | "presion" | "m5" | "h1" | "h6" | "h24" | "liq" | "mc" | "visita" | "fiab" | "muerte";
-const COLS: [Col, string][] = [["precio", "Precio"], ["edad", "Edad"], ["txns", "Txns"], ["volw", "Volumen"], ["presion", "Compras/ventas"], ["m5", "5m"], ["h1", "1h"], ["h6", "6h"], ["h24", "24h"], ["liq", "Liquidez"], ["mc", "MC"], ["visita", "Desde tu visita"], ["fiab", "Fiabilidad"], ["muerte", "Muerte"]];
-const DEFAULT_COLS: Col[] = ["precio", "edad", "txns", "volw", "presion", "m5", "h1", "h6", "h24", "liq", "mc", "fiab"];
+type Col = "precio" | "edad" | "txns" | "volw" | "presion" | "m5" | "h1" | "h6" | "h24" | "liq" | "mc" | "ath" | "visita" | "fiab" | "muerte";
+const COLS: [Col, string][] = [["precio", "Precio"], ["edad", "Edad"], ["txns", "Txns"], ["volw", "Volumen"], ["presion", "Compras/ventas"], ["m5", "5m"], ["h1", "1h"], ["h6", "6h"], ["h24", "24h"], ["liq", "Liquidez"], ["mc", "MC"], ["ath", "ATH"], ["visita", "Desde tu visita"], ["fiab", "Fiabilidad"], ["muerte", "Muerte"]];
+const DEFAULT_COLS: Col[] = ["precio", "edad", "txns", "volw", "presion", "m5", "h1", "h6", "h24", "liq", "mc", "ath", "fiab"];
 /** Color de calor para un % de cambio (verde o rojo más intenso cuanto mayor). */
 const heat = (v: number | null | undefined) => {
   if (v == null) return undefined;
@@ -50,6 +52,19 @@ export default function Home() {
   useEffect(() => { localStorage.setItem(SORT_KEY, JSON.stringify(sort)); }, [sort]);
   const by = (key: SortKey) => setSort((s) => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : key === "nombre" || key === "edad" ? 1 : -1 }));
   const navigate = useNavigate();
+  // Velas diarias en segundo plano para tener el ATH desde el lanzamiento de cada moneda.
+  const { syncDaily } = useApp();
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      for (const t of Object.values(state.tokens)) {
+        if (!alive) return;
+        if (t.pairAddress && !(state.daily?.[t.mint]?.length)) await syncDaily(t.mint).catch(() => undefined);
+      }
+    })();
+    return () => { alive = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [Object.keys(state.tokens).length]);
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
@@ -95,13 +110,14 @@ export default function Home() {
       const txns = bw?.buys != null && bw?.sells != null ? bw.buys + bw.sells : win === "h24" && m?.buys24h != null && m?.sells24h != null ? m.buys24h + m.sells24h : null;
       const presion = bw?.buys != null && txns ? (bw.buys / txns) * 100 : null;
       const death = deathMeter(m, h, state.daily?.[t.mint] ?? []);
+      const ath = athOf(state, t.mint, m);
       const v: Record<SortKey, number | string | null> = {
         nombre: (t.symbol ?? t.mint).toLowerCase(), mc: mcNow, liq: m?.liquidityUsd ?? lastKnown(h, 4), vol: m?.volume24hUsd ?? lastKnown(h, 5),
         m5: m?.change?.m5 ?? null, h1: m?.change?.h1 ?? null, h24: m?.change?.h24 ?? null, visita: change,
         edad: t.pairCreatedAt ? Date.now() - t.pairCreatedAt : null, fiab: check?.score ?? null, anadida: t.addedAt,
-        precio: m?.priceUsd ?? null, h6: m?.change?.h6 ?? null, txns, volw: bw?.vol ?? (win === "h24" ? m?.volume24hUsd ?? null : null), presion, muerte: death.score,
+        precio: m?.priceUsd ?? null, h6: m?.change?.h6 ?? null, txns, volw: bw?.vol ?? (win === "h24" ? m?.volume24hUsd ?? null : null), presion, muerte: death.score, ath: ath?.fromPct ?? null,
       };
-      return { t, m, mcNow, change, check, v, bw, death };
+      return { t, m, mcNow, change, check, v, bw, death, ath };
     })
     .sort((a, b) => {
       const x = a.v[sort.key], y = b.v[sort.key];
@@ -177,7 +193,7 @@ export default function Home() {
         <p className="muted">{Object.keys(state.tokens).length ? "Ninguna moneda con este filtro." : "Aún no sigues ninguna. Pega un contrato arriba."}</p>
       ) : view === "tarjetas" ? (
         <div className="cards">
-          {rows.map(({ t, m, mcNow, change, check, v }) => {
+          {rows.map(({ t, m, mcNow, change, check, v, ath }) => {
             const h = (state.history[t.mint] ?? []).filter((p) => p[0] > Date.now() - 24 * 3600_000 && p[3] != null).map((p) => p[3] as number);
             const spark = h.length >= 2 ? h : (state.daily?.[t.mint] ?? []).slice(-14).map((d) => d.avgMc ?? 0);
             const ch24 = m?.change?.h24 ?? null;
@@ -194,6 +210,13 @@ export default function Home() {
                 {(() => { const ws = new Set((state.walletHits?.[t.mint] ?? []).filter((h) => state.wallets?.[h.wallet] && h.kind === "buy").map((h) => h.wallet)); return ws.size ? <span className="kolbadge">★ {ws.size} {ws.size === 1 ? "wallet seguida ha comprado" : "wallets seguidas han comprado"}</span> : null; })()}
                 {state.notes?.[t.mint] && <span className="muted small cc-note">📝 {state.notes[t.mint].slice(0, 80)}</span>}
                 <div className="cc-mc"><AnimatedNumber value={mcNow} format={usd} /></div>
+                {ath && (
+                  <div className="cc-ath">
+                    <span>ATH <b>{usd(ath.mc)}</b></span>
+                    <div className="ath-bar"><i style={{ width: `${Math.max(2, Math.min(100, 100 + (ath.fromPct ?? 0)))}%` }} /></div>
+                    <span className={ath.fromPct != null && ath.fromPct > -1 ? "up" : "down"}>{ath.fromPct != null && ath.fromPct > -1 ? "🔥 en ATH" : signedPct(ath.fromPct)}</span>
+                  </div>
+                )}
                 <Sparkline values={spark} width={260} height={46} />
                 <div className="cc-pills">
                   <ChangePill label="5m" value={m?.change?.m5} />
@@ -242,13 +265,14 @@ export default function Home() {
               {show("h24") && <Th k="h24">24h</Th>}
               {show("liq") && <Th k="liq">Liquidez</Th>}
               {show("mc") && <Th k="mc">MC</Th>}
+              {show("ath") && <Th k="ath" title="Máximo histórico de MC y distancia desde él">ATH</Th>}
               {show("visita") && <Th k="visita">Desde tu visita</Th>}
               {show("fiab") && <Th k="fiab" title="Nota del chequeo rápido (sin velas). Entra en la moneda para el chequeo completo.">Fiabilidad</Th>}
               {show("muerte") && <Th k="muerte" title="Medidor de muerte (0 viva, 100 muerta)">Muerte</Th>}
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ t, m, mcNow, change, check, v, bw, death }, idx) => (
+            {rows.map(({ t, m, mcNow, change, check, v, bw, death, ath }, idx) => (
               <tr key={t.mint} className={t.active ? "" : "muted"} onClick={() => navigate(`/token/${t.mint}`)} style={{ cursor: "pointer" }}>
                 <td className="muted">#{idx + 1}</td>
                 <td>
@@ -270,6 +294,7 @@ export default function Home() {
                 {show("h24") && <td className="heat" style={heat(m?.change?.h24)}>{signedPct(m?.change?.h24)}</td>}
                 {show("liq") && <td>{usd(v.liq as number | null)}</td>}
                 {show("mc") && <td><AnimatedNumber value={mcNow} format={usd} /></td>}
+                {show("ath") && <td>{ath ? <div className="ath-cell"><b>{usd(ath.mc)}</b><span className={ath.fromPct != null && ath.fromPct > -1 ? "up" : "down"}>{ath.fromPct != null && ath.fromPct > -1 ? "en ATH" : signedPct(ath.fromPct)}</span></div> : "—"}</td>}
                 {show("visita") && <td className={change == null ? "" : change >= 0 ? "up" : "down"}><b>{signedPct(change)}</b></td>}
                 {show("fiab") && <td>{check ? <ScoreBadge r={check} /> : "—"}</td>}
                 {show("muerte") && <td><span className={`lvl ${state.graves?.[t.mint] ? "muerta" : death.level}`}>{state.graves?.[t.mint] ? "⚰ " : ""}{death.score}</span></td>}
@@ -293,6 +318,28 @@ export default function Home() {
       </div>
 
       <h2>Ajustes</h2>
+      <div className="card stack">
+        <b>Avisos (solo con la app abierta)</b>
+        {(() => {
+          const pr = state.alertPrefs ?? DEFAULT_PREFS;
+          const set = (k: keyof typeof pr, v: boolean) => update((s) => ({ ...s, alertPrefs: { ...(s.alertPrefs ?? DEFAULT_PREFS), [k]: v } }));
+          return (
+            <div className="prefs">
+              <label><input type="checkbox" checked={pr.sound} onChange={(e) => set("sound", e.target.checked)} /> Sonido</label>
+              <label><input type="checkbox" checked={pr.volSpike} onChange={(e) => set("volSpike", e.target.checked)} /> Avisar si el volumen de 5 min se dispara (3x lo normal)</label>
+              <label><input type="checkbox" checked={pr.browser} onChange={async (e) => {
+                const on = e.target.checked;
+                if (on && "Notification" in window && Notification.permission !== "granted") {
+                  const r = await Notification.requestPermission();
+                  if (r !== "granted") return;
+                }
+                set("browser", on);
+              }} /> Notificaciones del navegador (aunque estés en otra pestaña)</label>
+              <span className="muted small">Los avisos de precio se crean haciendo clic en el gráfico de una moneda → «Avisarme».</span>
+            </div>
+          );
+        })()}
+      </div>
       <div className="card stack">
         <label>RPC de Solana propia (opcional)
           <div className="row">
