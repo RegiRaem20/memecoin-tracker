@@ -2,6 +2,8 @@
 import type { MarketData } from "../../supabase/functions/_shared/types.ts";
 import type { CheckResult } from "./check";
 import { daysFromHistory, mergeDays } from "./daily";
+import { flowSummary, multiWallet, walletStats, type Trade } from "./trades";
+import type { EntryPlan } from "./entry";
 import { summarize, type Bar } from "./indicators";
 import { deathMeter, OUTCOME_TEXT, outcome, type Similar } from "./library";
 import type { PoolStats } from "./pool";
@@ -12,7 +14,7 @@ const n = (x: number | null | undefined, d = 1) => (x == null ? "—" : x.toLoca
 const usd = (x: number | null | undefined) => (x == null ? "—" : `${n(x, 0)} $`);
 
 export function buildReport(s: AppState, mint: string, m: MarketData | undefined, opts: {
-  check: CheckResult | null; onchain: OnchainSnapshot | null; pool: PoolStats | null; bars: Bar[]; tf: string | null; similar: Similar[];
+  check: CheckResult | null; onchain: OnchainSnapshot | null; pool: PoolStats | null; bars: Bar[]; tf: string | null; similar: Similar[]; trades?: Trade[]; plan?: EntryPlan | null;
 }): string {
   const t = s.tokens[mint];
   const L: string[] = [];
@@ -35,6 +37,22 @@ export function buildReport(s: AppState, mint: string, m: MarketData | undefined
     L.push(`- Top 10 holders (sin liquidez): ${n(o.top10Pct)}% · Mayor wallet: ${n(o.top1Pct)}%`);
     const evo = s.onchain?.[mint] ?? [];
     if (evo.length > 1) L.push(`- Evolución top 10: ${evo.map((e) => n(e.top10Pct)).join(" → ")}%`);
+    L.push("");
+  }
+  if (opts.trades?.length) {
+    const f = flowSummary(opts.trades), cl = multiWallet(opts.trades);
+    L.push(`## Feed de operaciones (últimas ${opts.trades.length}, ${n(f.spanMin)} min)`);
+    L.push(`- Compras ${f.buys} (${usd(f.buyUsd)}) · Ventas ${f.sells} (${usd(f.sellUsd)}) · Flujo neto ${usd(f.netUsd)} · Wallets ${f.wallets} · Ballenas ${f.whales}`);
+    L.push(`- Grupos multi-wallet (mismo segundo, importe parecido): ${cl.length}`);
+    const top = [...walletStats(opts.trades).values()].sort((a, b) => b.boughtUsd + b.soldUsd - a.boughtUsd - a.soldUsd).slice(0, 5);
+    for (const w of top) L.push(`- Wallet ${w.wallet.slice(0, 6)}…: ${w.buys} compras ${usd(w.boughtUsd)}, ${w.sells} ventas ${usd(w.soldUsd)}`);
+    L.push("");
+  }
+  if (opts.plan && opts.plan.zoneLow != null) {
+    const p = opts.plan;
+    L.push(`## Entrada sugerida por la app: ${p.title}`);
+    L.push(`- Zona ${usd(p.zoneLow)}–${usd(p.zoneHigh)} · Stop ${usd(p.stop)} · Objetivos ${usd(p.target1)} / ${usd(p.target2)} · B/R ${n(p.rr)}`);
+    for (const r of p.reasons) L.push(`- ${r}`);
     L.push("");
   }
   const ta = summarize(opts.bars);

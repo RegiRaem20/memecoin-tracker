@@ -36,6 +36,9 @@ export function parsePairs(pairs: Pair[]): MarketData | null {
       boosts: num(p?.boosts?.active),
       imageUrl: typeof p?.info?.imageUrl === "string" ? p.info.imageUrl : null,
       headerUrl: typeof p?.info?.header === "string" ? p.info.header : null,
+      byWindow: Object.fromEntries((["m5", "h1", "h6", "h24"] as const).map((w) => [w, {
+        vol: num(p?.volume?.[w]), buys: num(p?.txns?.[w]?.buys), sells: num(p?.txns?.[w]?.sells),
+      }])) as Record<"m5" | "h1" | "h6" | "h24", { vol: number | null; buys: number | null; sells: number | null }>,
     },
     change: { m5: num(p?.priceChange?.m5), h1: num(p?.priceChange?.h1), h6: num(p?.priceChange?.h6), h24: num(p?.priceChange?.h24) },
     pairCreatedAt: num(p.pairCreatedAt),

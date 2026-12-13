@@ -5,6 +5,7 @@ import type { MarketData } from "../../supabase/functions/_shared/types.ts";
 import type { Candle } from "./gecko";
 import type { Token } from "./types";
 import type { OnchainSnapshot } from "./solana";
+import { multiWallet, type Trade } from "./trades";
 import type { PoolStats } from "./pool";
 
 export type CheckStatus = "pasa" | "aviso" | "falla" | "bonus" | "sin_dato";
@@ -42,7 +43,7 @@ const ONCHAIN: [string, string][] = [
   ["R10", "Tendencia del % de bundle"],
 ];
 
-export function checkToken(t: Token, m: MarketData | undefined | null, candles: Candle[] | null, now = Date.now(), oc: OnchainSnapshot | null = null, pool: PoolStats | null = null): CheckResult {
+export function checkToken(t: Token, m: MarketData | undefined | null, candles: Candle[] | null, now = Date.now(), oc: OnchainSnapshot | null = null, pool: PoolStats | null = null, trades: Trade[] | null = null): CheckResult {
   const items: CheckItem[] = [];
   const add = (x: CheckItem) => items.push(x);
 
@@ -165,6 +166,15 @@ export function checkToken(t: Token, m: MarketData | undefined | null, candles: 
       : { rule: "—", title: "Compradores frente a vendedores (1 h)", status: "pasa", detail: `${p1.buyers} wallets comprando y ${p1.sellers} vendiendo en la última hora.`, points: 0 });
     const tx = p1.buys + p1.sells, traders = p1.buyers + p1.sellers;
     if (traders > 0 && tx / traders > 8) add({ rule: "R42", title: "Operaciones por wallet", status: "aviso", detail: `${(tx / traders).toLocaleString("es-ES", { maximumFractionDigits: 1 })} operaciones por wallet en 1 h: pocas wallets generan mucho volumen (posible wash trading).`, points: 10 });
+  }
+
+  if (trades && trades.length >= 30) {
+    const cl = multiWallet(trades);
+    add(cl.length >= 3
+      ? { rule: "MW", title: "Sin compras multi-wallet", status: "aviso", detail: `${cl.length} veces varias wallets compraron casi lo mismo en el mismo segundo (patrón de una sola persona con varias wallets).`, points: 12 }
+      : cl.length
+        ? { rule: "MW", title: "Sin compras multi-wallet", status: "aviso", detail: `${cl.length} ${cl.length === 1 ? "grupo" : "grupos"} de wallets comprando casi lo mismo en el mismo segundo.`, points: 5 }
+        : { rule: "MW", title: "Sin compras multi-wallet", status: "pasa", detail: `Ningún grupo sospechoso en las últimas ${trades.length} operaciones.`, points: 0 });
   }
 
   onchainItems(items, oc, m);

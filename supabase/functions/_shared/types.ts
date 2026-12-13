@@ -29,6 +29,8 @@ export interface MarketData {
     boosts: number | null;
     imageUrl?: string | null;
     headerUrl?: string | null;
+    /** Volumen y operaciones por franja (DexScreener). */
+    byWindow?: Record<"m5" | "h1" | "h6" | "h24", { vol: number | null; buys: number | null; sells: number | null }>;
   };
   pairCreatedAt: number | null; // milisegundos
   name: string | null;
