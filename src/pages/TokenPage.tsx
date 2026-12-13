@@ -1,6 +1,6 @@
 import { useParams, useNavigate } from "react-router-dom";
 import { useApp } from "../core/AppContext";
-import { currentFills, openOrders, paperPortfolio } from "../core/engine";
+import { buy, currentFills, openOrders, paperPortfolio, sell } from "../core/engine";
 import { entryInfo, livePnl, quote } from "../core/live";
 import { ago, PHASE_LABEL, price, PROTOCOL_LABEL, shortAddr, usd } from "../lib/format";
 import { AnimatedNumber, ChangePill } from "../ui/Animated";
@@ -23,6 +23,7 @@ import { buildReport } from "../core/report";
 import { checkToken } from "../core/check";
 import { daysFromHistory, mergeDays } from "../core/daily";
 import TradesFeed from "../ui/TradesFeed";
+import { ListPicker } from "../ui/Lists";
 import EntryPanel from "../ui/EntryPanel";
 import { suggestEntry } from "../core/entry";
 import { deathMeter } from "../core/library";
@@ -31,7 +32,7 @@ import { useMemo } from "react";
 
 export default function TokenPage() {
   const { mint = "" } = useParams();
-  const { state, markets, lastRefresh, update } = useApp();
+  const { state, markets, lastRefresh, update, getState } = useApp();
   const navigate = useNavigate();
   const [bars, setBars] = useState<{ bars: Bar[]; tf: ChartTf | null }>({ bars: [], tf: null });
   const t = state.tokens[mint];
@@ -76,6 +77,19 @@ export default function TokenPage() {
   }
   const buyShare = buys != null && sells != null && buys + sells > 0 ? (buys / (buys + sells)) * 100 : null;
 
+  function chartOrder(o: { side: "compra" | "venta"; kind: "limite" | "stop"; mc: number; sol?: number; fraction?: number }): string | null {
+    try {
+      const mc = Math.round(o.mc);
+      const next = o.side === "compra"
+        ? buy(getState(), mint, o.sol ?? 0, "limite", mc, m ?? null, new Date())
+        : sell(getState(), mint, Math.min(1, Math.max(0, o.fraction ?? 0)), o.kind, mc, m ?? null, new Date());
+      update(() => next);
+      return null;
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+  }
+
   function toggle() {
     update((s) => ({ ...s, tokens: { ...s.tokens, [mint]: { ...t, active: !t.active } } }));
   }
@@ -115,6 +129,7 @@ export default function TokenPage() {
           </div>
         </div>
         <div className="actions">
+          <ListPicker mint={mint} />
           <button onClick={exportReport} title="Copia el informe y lo descarga en .md para pegarlo en Claude">{copied ? "¡Copiado! Pégalo en Claude" : "Informe para Claude"}</button>
           <button className="secondary" onClick={toggle}>{t.active ? "Parar seguimiento" : "Reanudar seguimiento"}</button>
           <button className="secondary" onClick={remove}>Borrar</button>
@@ -122,6 +137,7 @@ export default function TokenPage() {
       </div>
 
       <GraveWarning similar={similar} />
+      {state.notes?.[mint] && <p className="token-note">📝 {state.notes[mint]}</p>}
 
       <div className="ticker">
         <div>
@@ -153,13 +169,14 @@ export default function TokenPage() {
         mcPerSol={q.mcPerSol}
         usdPerSol={q.usdPerSol}
         bigTrades={bigTrades}
+        onOrder={chartOrder}
         levels={planLevels}
         onBars={(b, tf) => setBars((cur) => (cur.bars.length === b.length && cur.bars.at(-1)?.c === b.at(-1)?.c && cur.tf === tf ? cur : { bars: b, tf }))}
       />
 
       <EntryPanel plan={plan} mint={mint} m={m} mcNow={q.mcUsd} />
 
-      <TradesFeed trades={extras.trades} error={extras.tradesError} supply={supply} />
+      <TradesFeed mint={mint} trades={extras.trades} error={extras.tradesError} supply={supply} />
 
       <TaPanel bars={bars.bars} tf={bars.tf} mcNow={q.mcUsd} />
 

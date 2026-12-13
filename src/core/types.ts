@@ -80,7 +80,19 @@ export interface AppState {
   journal?: Record<string, JournalEntry>;
   /** Cementerio: monedas que murieron, con su huella para avisar si una nueva se parece. */
   graves?: Record<string, import("./library").Grave>;
+  /** Wallets que sigues (KOLs, gente que copias...), por dirección. */
+  wallets?: Record<string, FollowedWallet>;
+  /** Veces que una wallet seguida operó en tus monedas (clave = moneda). */
+  walletHits?: Record<string, WalletHit[]>;
+  /** Listas de seguimiento (watchlists). */
+  lists?: Record<string, WatchList>;
+  /** Nota libre por moneda. */
+  notes?: Record<string, string>;
 }
+
+export interface FollowedWallet { label: string; addedAt: number }
+export interface WalletHit { wallet: string; at: number; kind: "buy" | "sell"; usd: number; tx: string }
+export interface WatchList { id: string; name: string; color: string; mints: string[] }
 
 export interface OnchainPoint { at: number; top10Pct: number; top1Pct: number; mintRevoked: boolean; freezeRevoked: boolean }
 export interface Fingerprint { at: number; mc: number | null; liqPct: number | null; volLiq: number | null; ageMin: number | null; buyRatio: number | null; h1: number | null; phase: string }

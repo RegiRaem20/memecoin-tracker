@@ -1,6 +1,8 @@
 import { useMemo, useRef, useState } from "react";
 import { flowSummary, multiWallet, walletStats, whaleThreshold, type Trade } from "../core/trades";
 import { shortAddr, usd } from "../lib/format";
+import { useApp } from "../core/AppContext";
+import { hitsByWallet } from "../core/wallets";
 
 type Filter = "todas" | "compras" | "ventas" | "ballenas" | "multi";
 const FILTERS: [Filter, string][] = [["todas", "Todas"], ["compras", "Compras"], ["ventas", "Ventas"], ["ballenas", "Ballenas"], ["multi", "Multi-wallet"]];
@@ -21,7 +23,16 @@ interface Props {
   quoteSymbol?: string;
 }
 
-export default function TradesFeed({ trades, error, supply, quoteSymbol = "SOL" }: Props) {
+export default function TradesFeed({ trades, error, supply, quoteSymbol = "SOL", mint }: Props & { mint: string }) {
+  const { state, update } = useApp();
+  const follow = state.wallets ?? {};
+  const toggleFollow = (w: string) => {
+    if (follow[w]) { update((s) => { const x = { ...(s.wallets ?? {}) }; delete x[w]; return { ...s, wallets: x }; }); return; }
+    const label = prompt("Nombre para esta wallet (p. ej. «KOL Ansem»):", shortAddr(w));
+    if (label === null) return;
+    update((s) => ({ ...s, wallets: { ...(s.wallets ?? {}), [w]: { label: label.trim() || shortAddr(w), addedAt: Date.now() } } }));
+  };
+  const followedHere = hitsByWallet((state.walletHits?.[mint] ?? []).filter((h) => follow[h.wallet]));
   const [filter, setFilter] = useState<Filter>("todas");
   const [wallet, setWallet] = useState<string | null>(null);
   const [limit, setLimit] = useState(50);
@@ -66,6 +77,19 @@ export default function TradesFeed({ trades, error, supply, quoteSymbol = "SOL" 
             </div>
           </div>
 
+          {followedHere.length > 0 && (
+            <div className="kol-alert">
+              <b>★ Wallets que sigues en esta moneda:</b>
+              <div className="mw-list">
+                {followedHere.map((h) => (
+                  <button key={h.wallet} className="kol-item" onClick={() => setWallet(h.wallet)}>
+                    {follow[h.wallet]?.label}: <span className="up">{h.buys} compras {usd(h.buyUsd)}</span> · <span className="down">{h.sells} ventas {usd(h.sellUsd)}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {clusters.length > 0 && (
             <div className="mw-alert">
               <b>⚠ Posible multi-wallet:</b> {clusters.length} {clusters.length === 1 ? "vez" : "veces"} varias wallets compraron casi la misma cantidad en el mismo segundo.
@@ -93,7 +117,7 @@ export default function TradesFeed({ trades, error, supply, quoteSymbol = "SOL" 
               const n = w ? w.buys + w.sells : 1;
               const whale = t.usd >= th;
               return (
-                <div key={t.id} className={`ft-row ${t.kind} ${whale ? "whale" : ""} ${inCluster.has(t.id) ? "mw" : ""} ${t.at > mounted.current ? "fresh" : ""}`}>
+                <div key={t.id} className={`ft-row ${t.kind} ${follow[t.wallet] ? "kol" : ""} ${whale ? "whale" : ""} ${inCluster.has(t.id) ? "mw" : ""} ${t.at > mounted.current ? "fresh" : ""}`}>
                   <span className="muted" title={hhmmss(t.at)}>{since(t.at)}</span>
                   <span className={t.kind === "buy" ? "up" : "down"}>{t.kind === "buy" ? "Compra" : "Venta"}</span>
                   <span className={t.kind === "buy" ? "up" : "down"}>{whale && "🐋 "}{usd(t.usd)}</span>
@@ -101,7 +125,9 @@ export default function TradesFeed({ trades, error, supply, quoteSymbol = "SOL" 
                   <span>{compact(t.tokens)}</span>
                   <span>{supply ? usd(t.priceUsd * supply) : "—"}</span>
                   <span>
-                    <button className="link mono" onClick={() => setWallet(t.wallet)} title="Ver solo esta wallet">{shortAddr(t.wallet)}</button>
+                    <button className={`star ${follow[t.wallet] ? "on" : ""}`} onClick={() => toggleFollow(t.wallet)} title={follow[t.wallet] ? "Dejar de seguir" : "Seguir esta wallet"}>{follow[t.wallet] ? "★" : "☆"}</button>
+                    {follow[t.wallet] ? <button className="link wlabel" onClick={() => setWallet(t.wallet)}>{follow[t.wallet].label}</button> :
+                    <button className="link mono" onClick={() => setWallet(t.wallet)} title="Ver solo esta wallet">{shortAddr(t.wallet)}</button>}
                     {n > 1 && <span className="wcount" title={`${w?.buys} compras, ${w?.sells} ventas`}>×{n}</span>}
                     {inCluster.has(t.id) && <span className="wcount mwtag">MW</span>}
                   </span>

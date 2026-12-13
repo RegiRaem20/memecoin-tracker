@@ -7,9 +7,13 @@ import Daily from "./pages/Daily";
 import Library from "./pages/Library";
 import Ticker from "./ui/Ticker";
 import TokenPage from "./pages/TokenPage";
+import Wallets from "./pages/Wallets";
+import Multi from "./pages/Multi";
+import { useWalletWatch } from "./core/wallets";
 
 export default function App() {
   const { lastRefresh, catchUp, storageError } = useApp();
+  useWalletWatch();
   return (
     <>
       <header className="topbar">
@@ -17,6 +21,8 @@ export default function App() {
           <Link to="/" className="brand">Memecoin Tracker</Link>
           <Link to="/practica">Práctica</Link>
           <Link to="/diario">Registro diario</Link>
+          <Link to="/multi">Multigráfico</Link>
+          <Link to="/wallets">Wallets</Link>
           <Link to="/biblioteca">Biblioteca</Link>
         </nav>
         <span className="muted small">
@@ -32,6 +38,8 @@ export default function App() {
           <Route path="/practica" element={<Practice />} />
           <Route path="/diario" element={<Daily />} />
           <Route path="/biblioteca" element={<Library />} />
+          <Route path="/wallets" element={<Wallets />} />
+          <Route path="/multi" element={<Multi />} />
         </Routes>
         <p className="muted small footer">
           Datos de mercado: <a href="https://dexscreener.com" target="_blank" rel="noreferrer">DexScreener</a>. Velas históricas:{" "}
