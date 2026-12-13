@@ -9,6 +9,7 @@ import TokenAvatar from "../ui/TokenAvatar";
 import { getOwnRpc, setOwnRpc } from "../core/solana";
 import { deathMeter } from "../core/library";
 import Sparkline from "../ui/Sparkline";
+import { ListDots, listsOf } from "../ui/Lists";
 import { exportState, importState, storageUsedKb } from "../core/storage";
 import { ago, price, PROTOCOL_LABEL, shortAddr, signedPct, usd } from "../lib/format";
 
@@ -45,7 +46,7 @@ export default function Home() {
   const show = (c: Col) => cols.includes(c);
   const [rpcUrl, setRpcUrl] = useState(getOwnRpc());
   const [rpcSaved, setRpcSaved] = useState(false);
-  const [filter, setFilter] = useState<"todas" | "activas" | "curva" | "migrada">("todas");
+  const [filter, setFilter] = useState<string>("todas");
   useEffect(() => { localStorage.setItem(SORT_KEY, JSON.stringify(sort)); }, [sort]);
   const by = (key: SortKey) => setSort((s) => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : key === "nombre" || key === "edad" ? 1 : -1 }));
   const navigate = useNavigate();
@@ -82,7 +83,7 @@ export default function Home() {
   }
 
   const rows = Object.values(state.tokens)
-    .filter((t) => filter === "todas" || (filter === "activas" ? t.active : t.phase === filter))
+    .filter((t) => filter === "todas" || (filter.startsWith("lista:") ? state.lists?.[filter.slice(6)]?.mints.includes(t.mint) : filter === "activas" ? t.active : t.phase === filter))
     .map((t) => {
       const m = markets.get(t.mint);
       const h = state.history[t.mint] ?? [];
@@ -138,6 +139,15 @@ export default function Home() {
             <button key={f} className={filter === f ? "on" : ""} onClick={() => setFilter(f)}>{{ todas: "Todas", activas: "En seguimiento", curva: "En curva", migrada: "Migradas" }[f]}</button>
           ))}
         </div>
+        {listsOf(state).length > 0 && (
+          <div className="seg">
+            {listsOf(state).map((l) => (
+              <button key={l.id} className={filter === `lista:${l.id}` ? "on" : ""} onClick={() => setFilter(filter === `lista:${l.id}` ? "todas" : `lista:${l.id}`)}>
+                <span className="ldot" style={{ background: l.color }} /> {l.name} ({l.mints.length})
+              </button>
+            ))}
+          </div>
+        )}
         <div className="seg">
           <button className={view === "tarjetas" ? "on" : ""} onClick={() => setView("tarjetas")}>Tarjetas</button>
           <button className={view === "tabla" ? "on" : ""} onClick={() => setView("tabla")}>Tabla</button>
@@ -177,10 +187,12 @@ export default function Home() {
                 <div className={`cc-banner ${t.headerUrl ? "has" : ""}`} />
                 <div className="cc-top">
                   <TokenAvatar t={t} size="md" />
-                  <div className="cc-name"><b>{t.symbol ?? shortAddr(t.mint)}</b><span className="muted small">{t.name}</span></div>
+                  <div className="cc-name"><b>{t.symbol ?? shortAddr(t.mint)} <ListDots mint={t.mint} /></b><span className="muted small">{t.name}</span></div>
                   {check && <ScoreBadge r={check} />}
                 </div>
                 {(() => { const d = deathMeter(m, state.history[t.mint] ?? [], state.daily?.[t.mint] ?? []); return d.level !== "viva" || state.graves?.[t.mint] ? <span className={`deathbadge ${state.graves?.[t.mint] ? "muerta" : d.level}`}>{state.graves?.[t.mint] ? "⚰ En el cementerio" : d.level === "muerta" ? "⚰ Muerta" : d.level === "agonizando" ? "Agonizando" : "Enferma"} · {d.score}</span> : null; })()}
+                {(() => { const ws = new Set((state.walletHits?.[t.mint] ?? []).filter((h) => state.wallets?.[h.wallet] && h.kind === "buy").map((h) => h.wallet)); return ws.size ? <span className="kolbadge">★ {ws.size} {ws.size === 1 ? "wallet seguida ha comprado" : "wallets seguidas han comprado"}</span> : null; })()}
+                {state.notes?.[t.mint] && <span className="muted small cc-note">📝 {state.notes[t.mint].slice(0, 80)}</span>}
                 <div className="cc-mc"><AnimatedNumber value={mcNow} format={usd} /></div>
                 <Sparkline values={spark} width={260} height={46} />
                 <div className="cc-pills">
@@ -240,7 +252,7 @@ export default function Home() {
               <tr key={t.mint} className={t.active ? "" : "muted"} onClick={() => navigate(`/token/${t.mint}`)} style={{ cursor: "pointer" }}>
                 <td className="muted">#{idx + 1}</td>
                 <td>
-                  <Link to={`/token/${t.mint}`} className="coin"><TokenAvatar t={t} size="sm" /><b>{t.symbol ?? shortAddr(t.mint)}</b></Link>
+                  <Link to={`/token/${t.mint}`} className="coin"><TokenAvatar t={t} size="sm" /><b>{t.symbol ?? shortAddr(t.mint)}</b> <ListDots mint={t.mint} /></Link>
                   <div className="muted small">{t.name} · {PROTOCOL_LABEL[t.protocol]} · {t.phase === "migrada" ? "Migrated" : t.phase === "curva" ? "Curva" : "—"}{t.active ? "" : " · parado"}</div>
                 </td>
                 {show("precio") && <td className="mono">{m?.priceUsd != null ? price(m.priceUsd) : "—"}</td>}

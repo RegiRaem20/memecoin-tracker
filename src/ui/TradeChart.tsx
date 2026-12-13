@@ -28,6 +28,12 @@ interface Props {
   bigTrades?: { at: number; kind: "buy" | "sell"; usd: number }[];
   /** Niveles extra (entrada sugerida, stop, objetivo) en MC USD. */
   levels?: { mc: number; title: string; color: string }[];
+  /** Crear una orden de práctica pulsando en el gráfico. Devuelve un mensaje de error o null si fue bien. */
+  onOrder?: (o: { side: "compra" | "venta"; kind: "limite" | "stop"; mc: number; sol?: number; fraction?: number }) => string | null;
+  /** Altura del gráfico principal (por defecto 440). */
+  height?: number;
+  /** Versión reducida para el multigráfico. */
+  compact?: boolean;
 }
 
 type Ind = { ema: boolean; bb: boolean; rsi: boolean; macd: boolean };
@@ -49,9 +55,10 @@ export default function TradeChart(p: Props) {
   const [mode, setMode] = useState<Mode>(p.pool ? "velas" : "linea");
   const [tf, setTf] = useState<ChartTf>("5m");
   const [ind, setInd] = useState<Ind>(() => {
+    if (p.compact) return { ema: true, bb: false, rsi: false, macd: false };
     try { return { ema: true, bb: false, rsi: true, macd: false, ...JSON.parse(localStorage.getItem(IND_KEY) ?? "{}") }; } catch { return { ema: true, bb: false, rsi: true, macd: false }; }
   });
-  useEffect(() => { localStorage.setItem(IND_KEY, JSON.stringify(ind)); }, [ind]);
+  useEffect(() => { if (!p.compact) localStorage.setItem(IND_KEY, JSON.stringify(ind)); }, [ind, p.compact]);
   const indKey = `${ind.ema}${ind.bb}${ind.rsi}${ind.macd}`;
   const extra = useRef<{ key: string; s: ISeriesApi<"Line"> | ISeriesApi<"Histogram"> }[]>([]);
   const [candles, setCandles] = useState<Candle[] | null>(null);
@@ -65,6 +72,10 @@ export default function TradeChart(p: Props) {
   const markers = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const rowsRef = useRef<Row[]>([]);
   const fitted = useRef(false);
+  const [pick, setPick] = useState<{ x: number; y: number; mc: number } | null>(null);
+  const [pickSol, setPickSol] = useState("0.2");
+  const [pickPct, setPickPct] = useState("50");
+  const [pickMsg, setPickMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const propsRef = useRef(p);
   propsRef.current = p;
 
@@ -149,7 +160,7 @@ export default function TradeChart(p: Props) {
     }
     let pane = 1;
     if (ind.rsi) {
-      const r = ch.addSeries(LineSeries, { color: "#a78bfa", lineWidth: 2, priceLineVisible: false, lastValueVisible: true, priceFormat: { type: "price", precision: 0, minMove: 1 } }, pane);
+      const r = ch.addSeries(LineSeries, { color: "#a78bfa", lineWidth: 2, priceLineVisible: false, lastValueVisible: true, priceFormat: { type: "custom", formatter: (v: number) => v.toFixed(0), minMove: 1 } }, pane);
       r.createPriceLine({ price: 70, color: "rgba(239,68,68,.5)", lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false, title: "" });
       r.createPriceLine({ price: 30, color: "rgba(34,197,94,.5)", lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false, title: "" });
       ex.push({ key: "rsi", s: r });
@@ -168,6 +179,13 @@ export default function TradeChart(p: Props) {
     chart.current = ch;
     fitted.current = false;
 
+    ch.subscribeClick((param) => {
+      if (!propsRef.current.onOrder || !param.point) return;
+      const mc = s.coordinateToPrice(param.point.y);
+      if (mc == null || !(mc > 0)) return;
+      setPickMsg(null);
+      setPick({ x: param.point.x, y: param.point.y, mc: Number(mc) });
+    });
     ch.subscribeCrosshairMove((param) => {
       const el = tip.current;
       if (!el) return;
@@ -306,17 +324,45 @@ export default function TradeChart(p: Props) {
             {(["1m", "5m", "15m", "1h"] as ChartTf[]).map((x) => <button key={x} className={tf === x ? "on" : ""} onClick={() => setTf(x)}>{x}</button>)}
           </div>
         )}
-        <div className="seg">
+        {!p.compact && <div className="seg">
           {(Object.keys(IND_LABEL) as (keyof Ind)[]).map((k) => (
             <button key={k} className={ind[k] ? "on" : ""} onClick={() => setInd((x) => ({ ...x, [k]: !x[k] }))}>{IND_LABEL[k]}</button>
           ))}
-        </div>
+        </div>}
         <span className="grow" />
         {rangeChg != null && <span className={`pill ${rangeChg >= 0 ? "up" : "down"}`}><span className="pill-label">en el gráfico</span> {signed(rangeChg)}</span>}
         <span className="live"><i /> {loading ? "cargando…" : "en vivo"}</span>
       </div>
-      <div className="tchart-box" ref={box} style={{ height: 440 + (ind.rsi ? 100 : 0) + (ind.macd ? 100 : 0) }}>
+      <div className="tchart-box" ref={box} style={{ height: (p.height ?? 440) + (ind.rsi ? (p.compact ? 70 : 100) : 0) + (ind.macd ? (p.compact ? 70 : 100) : 0) }}>
         <div className="tip" ref={tip} />
+        {pick && p.onOrder && (() => {
+          const now = p.market?.marketCapUsd ?? null;
+          const above = now != null && pick.mc > now;
+          const send = (o: Parameters<NonNullable<Props["onOrder"]>>[0], ok: string) => {
+            const err = p.onOrder!(o);
+            setPickMsg(err ? { ok: false, text: err } : { ok: true, text: ok });
+            if (!err) setTimeout(() => setPick(null), 1400);
+          };
+          const w = box.current?.clientWidth ?? 600;
+          return (
+            <div className="pick" style={{ left: Math.min(pick.x + 12, w - 290), top: Math.max(8, pick.y - 60) }} onClick={(e) => e.stopPropagation()}>
+              <div className="pick-head"><b>{usd(pick.mc)}</b> de MC {now ? <span className={above ? "up" : "down"}>({signed(((pick.mc - now) / now) * 100)} desde ahora)</span> : null}<button className="link" onClick={() => setPick(null)}>✕</button></div>
+              {!above && (
+                <div className="pick-row">
+                  <input value={pickSol} onChange={(e) => setPickSol(e.target.value)} inputMode="decimal" /> SOL
+                  <button onClick={() => send({ side: "compra", kind: "limite", mc: pick.mc, sol: Number(pickSol.replace(",", ".")) }, "Compra límite creada.")}>Comprar si baja aquí</button>
+                </div>
+              )}
+              <div className="pick-row">
+                <input value={pickPct} onChange={(e) => setPickPct(e.target.value)} inputMode="decimal" /> %
+                {above
+                  ? <button className="sell" onClick={() => send({ side: "venta", kind: "limite", mc: pick.mc, fraction: Number(pickPct) / 100 }, "Toma de beneficios creada.")}>Vender si sube aquí</button>
+                  : <button className="sell" onClick={() => send({ side: "venta", kind: "stop", mc: pick.mc, fraction: Number(pickPct) / 100 }, "Stop creado.")}>Stop loss aquí</button>}
+              </div>
+              {pickMsg && <p className={`small ${pickMsg.ok ? "up" : "down"}`}>{pickMsg.text}</p>}
+            </div>
+          );
+        })()}
         {mode === "velas" && !rows.length && (
           <div className="tchart-empty">{error ?? (p.mcPerSol ? "Cargando velas…" : "Esperando el precio actual…")}</div>
         )}
@@ -325,9 +371,9 @@ export default function TradeChart(p: Props) {
         )}
       </div>
       {error && rows.length > 0 && <p className="muted small">{error} Se sigue actualizando con el precio en vivo.</p>}
-      <p className="muted small legend">
-        Pasa el ratón por el gráfico para ver precio, market cap y cambio. <span className="lg buy">▲ tus compras</span> <span className="lg sell">▼ tus ventas</span> <span className="lg entry">— tu entrada</span> <span className="lg order">··· órdenes pendientes</span>{p.bigTrades?.length ? <span className="lg">● operaciones grandes de otros</span> : null}
-      </p>
+      {!p.compact && <p className="muted small legend">
+        Pasa el ratón por el gráfico para ver precio, market cap y cambio.{p.onOrder ? " Haz clic en un nivel para crear una orden de práctica." : ""} <span className="lg buy">▲ tus compras</span> <span className="lg sell">▼ tus ventas</span> <span className="lg entry">— tu entrada</span> <span className="lg order">··· órdenes pendientes</span>{p.bigTrades?.length ? <span className="lg">● operaciones grandes de otros</span> : null}
+      </p>}
     </div>
   );
 }

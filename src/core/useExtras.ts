@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useApp } from "./AppContext";
 import { fetchPool, type PoolStats } from "./pool";
 import { fetchTrades, type Trade } from "./trades";
+import { recordHits } from "./wallets";
 import { fetchOnchain, type OnchainSnapshot } from "./solana";
 import type { Token } from "./types";
 
@@ -45,6 +46,7 @@ export function useExtras(t: Token | undefined) {
     // Feed de operaciones: se van acumulando mientras la ficha está abierta (la API da las últimas 300).
     const loadTrades = () => pair && fetchTrades(pair).then((list) => {
       setTradesError(null);
+      update((st) => recordHits(st, mint, list));
       setTrades((cur) => {
         const seen = new Set(cur.map((x) => x.id));
         const fresh = list.filter((x) => !seen.has(x.id));
