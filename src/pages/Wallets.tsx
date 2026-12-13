@@ -13,6 +13,7 @@ export default function Wallets() {
   const [label, setLabel] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const wallets = Object.entries(state.wallets ?? {}).sort((a, b) => b[1].addedAt - a[1].addedAt);
+  const gaps = Object.entries(state.walletGaps ?? {}).filter(([m]) => state.tokens[m]?.active).sort((a, b) => b[1].at - a[1].at);
 
   function add(e: React.FormEvent) {
     e.preventDefault();
@@ -38,7 +39,12 @@ export default function Wallets() {
   return (
     <>
       <h1>Wallets que sigues</h1>
-      <p className="muted">Pega wallets de KOLs o de gente que quieras copiar. Con la app abierta, cada 5 minutos se miran las últimas operaciones de tus monedas activas y se apunta cuándo compran o venden. Solo ve las últimas 300 operaciones de cada moneda (GeckoTerminal gratis), así que en monedas con mucho volumen se pueden escapar algunas.</p>
+      <p className="muted">Pega wallets de KOLs o de gente que quieras copiar. Con la app abierta, cada 2 minutos se miran las últimas operaciones de tus monedas activas y se apunta cuándo compran o venden (con la ficha de una moneda abierta, cada 20 s).</p>
+      <div className="card guard small" role="note">
+        <b>Límite de la versión gratis:</b> GeckoTerminal solo da las últimas 300 operaciones de cada moneda. En una moneda muy activa eso son 1 o 2 minutos,
+        así que <b>si no ves a una wallet no significa que no haya entrado</b>. Tampoco se ve nada de lo que pase con la app cerrada. Para confirmar, abre la wallet en GMGN o Solscan.
+        {gaps.length > 0 && <> Huecos detectados: {gaps.map(([m, g]) => <span key={m} className="gap-chip">{state.tokens[m]?.symbol ?? shortAddr(m)}: {g.count} {g.count === 1 ? "vez" : "veces"}, ~{Math.round(g.totalMin)} min sin ver (último {ago(g.at)})</span>)}</>}
+      </div>
       <form className="card row" onSubmit={add}>
         <input placeholder="Dirección de la wallet" value={addr} onChange={(e) => setAddr(e.target.value)} required />
         <input placeholder="Nombre (opcional), p. ej. «KOL Ansem»" value={label} onChange={(e) => setLabel(e.target.value)} style={{ maxWidth: 260 }} />

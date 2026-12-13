@@ -27,6 +27,9 @@ function atr(bars: Bar[], n = 14): number {
   return last.reduce((a, b) => a + b, 0) / Math.max(1, last.length);
 }
 
+/** Distancia máxima del stop por debajo de la zona (%). */
+export const MAX_STOP_PCT = 40;
+
 export function suggestEntry(bars: Bar[], mcNow: number | null, check: CheckResult | null, death: Death | null): EntryPlan {
   const empty = { zoneLow: null, zoneHigh: null, stop: null, target1: null, target2: null, rr: null, sizePct: null };
   if (check?.verdict === "descartar") {
@@ -62,16 +65,23 @@ export function suggestEntry(bars: Bar[], mcNow: number | null, check: CheckResu
   }
   if (zoneHigh <= zoneLow) zoneHigh = zoneLow * 1.03;
   const mid = (zoneLow + zoneHigh) / 2;
-  const stop = Math.min(zoneLow - 1.2 * a, support * 0.97);
+  let stop = Math.min(zoneLow - 1.2 * a, support * 0.97);
+  // Con velas muy volátiles el ATR puede ser enorme y dejar el stop absurdo (incluso negativo).
+  const floor = zoneLow * (1 - MAX_STOP_PCT / 100);
+  const stopCapped = !(stop >= floor);
+  if (stopCapped) stop = floor;
   const risk = mid - stop;
   const target1 = Math.max(resistance, mid + 2 * risk);
   const target2 = mid + 3.5 * risk;
   const rr = risk > 0 ? (target1 - mid) / risk : null;
-  reasons.push(`Stop bajo el soporte y 1,2 veces el rango medio de vela (ATR ${k(a)}).`);
+  reasons.push(stopCapped
+    ? `Velas muy volátiles (ATR ${k(a)}): el stop se limita a un ${MAX_STOP_PCT}% bajo la zona. Con tanto ruido, mejor tamaño pequeño o no entrar.`
+    : `Stop bajo el soporte y 1,2 veces el rango medio de vela (ATR ${k(a)}).`);
   reasons.push(`Objetivo 1 = ${target1 === resistance ? "resistencia reciente" : "2 veces el riesgo"}; objetivo 2 = 3,5 veces el riesgo.`);
 
-  let stance: Stance = mcNow <= zoneHigh * 1.02 && mcNow >= stop ? "zona" : "esperar";
-  if (mcNow < stop) { stance = "esperar"; reasons.unshift("El precio ya ha roto el soporte: espera a que forme uno nuevo."); }
+  let stance: Stance = mcNow <= zoneHigh * 1.02 && mcNow >= zoneLow * 0.98 ? "zona" : "esperar";
+  if (mcNow < stop) { reasons.unshift("El precio ya ha roto el soporte: espera a que forme uno nuevo."); }
+  else if (mcNow < zoneLow * 0.98) { reasons.unshift(`El MC actual (${k(mcNow)}) está por debajo de la zona: ha perdido el apoyo. Espera a que la recupere y aguante.`); }
   else if (stance === "esperar") reasons.unshift(`El MC actual (${k(mcNow)}) está un ${Math.round((mcNow / zoneHigh - 1) * 100)}% por encima de la zona: espera el retroceso o pon una orden límite.`);
   if (r > 70) { stance = "esperar"; reasons.push(`RSI ${Math.round(r)}: sobrecompra, mejor no perseguir el precio.`); }
   if (rr != null && rr < 1.5) reasons.push(`Ojo: la relación beneficio/riesgo es baja (${rr.toFixed(1)}).`);

@@ -106,3 +106,39 @@ describe("par principal", () => {
     expect(m.priceSol).toBeNull();
   });
 });
+
+describe("entrada sugerida más segura", () => {
+  const bars = (fn: (i: number) => { o: number; h: number; l: number; c: number }) => Array.from({ length: 80 }, (_, i) => fn(i));
+  it("con velas enormes el stop no baja de un 40% bajo la zona ni sale negativo", async () => {
+    const { suggestEntry, MAX_STOP_PCT } = await import("../src/core/entry");
+    // Precio ~50K con mechas de ±45K: ATR gigantesco.
+    const b = bars((i) => ({ o: 50_000, c: 50_000 + (i % 2 ? 500 : -500), h: 95_000, l: 5_000 }));
+    const p = suggestEntry(b, 50_000, null, null);
+    expect(p.stop!).toBeGreaterThan(0);
+    expect(p.stop!).toBeGreaterThanOrEqual(p.zoneLow! * (1 - MAX_STOP_PCT / 100) - 1e-6);
+    expect(p.reasons.join(" ")).toMatch(/muy volátiles/);
+  });
+  it("si el precio está por debajo de la zona dice esperar", async () => {
+    const { suggestEntry } = await import("../src/core/entry");
+    // Lateral: la zona está en el soporte; el precio cae justo por debajo.
+    const b = bars((i) => { const c = 50_000 + (i % 2 ? 200 : -200); return { o: c, c, h: c + 3000, l: c - 3000 }; });
+    const p = suggestEntry(b, 50_000, null, null);
+    const below = suggestEntry(b, p.zoneLow! * 0.96, null, null);
+    expect(below.stance).toBe("esperar");
+    expect(below.reasons[0]).toMatch(/por debajo de la zona|roto el soporte/);
+  });
+});
+
+describe("límites de seguir wallets", () => {
+  it("detecta el hueco cuando las 300 operaciones no llegan a la vuelta anterior", async () => {
+    const { coverageGapMin, recordGap } = await import("../src/core/wallets");
+    const now = 10_000_000;
+    const trades = Array.from({ length: 300 }, (_, i) => ({ id: `${i}`, at: now - i * 200, kind: "buy" as const, wallet: "w", tx: `${i}`, usd: 1, tokens: 1, quote: 1, priceUsd: 1 }));
+    // 300 operaciones cubren ~1 min; la vuelta anterior fue hace 2 min → ~1 min sin ver.
+    expect(coverageGapMin(trades, now - 120_000)).toBeCloseTo(1, 0);
+    expect(coverageGapMin(trades.slice(0, 100), now - 120_000)).toBeNull();
+    expect(coverageGapMin(trades, null)).toBeNull();
+    const s = recordGap(recordGap(emptyState(), "M", 1, now), "M", 2, now);
+    expect(s.walletGaps!.M).toMatchObject({ count: 2, totalMin: 3 });
+  });
+});
